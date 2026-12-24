@@ -28,6 +28,11 @@ class QuestDesk(val queue: QuestQueue) {
         _selected.value = emptySet()
     }
 
+    fun start(quest: Quest) {
+        queue.start(listOf(quest.id))
+        _selected.value -= quest.id
+    }
+
     fun start() {
         queue.start(_selected.value.toList())
         clear()

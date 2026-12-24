@@ -7,44 +7,48 @@
 <p align="center"><a href="README.md">English</a> | Indonesia</p>
 
 <p align="center">
-  <img src="docs/images/profil.webp" width="190" alt="Daftar tiga profil dengan quest masing-masing">
-  <img src="docs/images/quest.webp" width="190" alt="Satu profil terbuka dengan quest siap diklaim dan quest yang bisa dijalankan">
-  <img src="docs/images/antrean.webp" width="190" alt="Antrean dengan satu quest berjalan dan dua menunggu">
-  <img src="docs/images/main-di-pc.webp" width="190" alt="Langkah menyelesaikan quest game di komputer">
+  <img src="docs/images/profile-id.webp" width="190" alt="Profil dengan saldo Orbs dan quest yang terbuka">
+  <img src="docs/images/quests-id.webp" width="190" alt="Kartu quest dengan hadiah, durasi, dan tanggal berakhir">
+  <img src="docs/images/queue-id.webp" width="190" alt="Antrean dengan quest yang berjalan dan yang berikutnya">
+  <img src="docs/images/claim-id.webp" width="190" alt="Quest selesai yang siap diklaim">
 </p>
 
-<p align="center"><sub>Akun dan game di gambar ini hanya contoh.</sub></p>
+<p align="center"><sub>Quest asli dari Discord per 24 Desember 2026, dengan akun contoh. Gambar game milik penerbitnya.</sub></p>
 
 > [!WARNING]
 > Discord tidak menyukai otomatisasi quest dan bisa memperingatkan atau membatasi akun. Pakai nonquest dengan risikomu sendiri.
 
 > [!NOTE]
-> Ini versi 0.0.1 beta. Mungkin masih ada bug. Kalau ketemu, [laporkan di sini](https://github.com/nonceleste/nonquest/issues).
+> Menemukan masalah? [Laporkan di sini](https://github.com/nonceleste/nonquest/issues).
 
 ## Yang bisa dilakukan
 
-- **Menjalankan quest Tonton** satu per satu dengan waktu asli, juga saat layar mati.
+- **Menjalankan quest satu per satu** dengan waktu asli, lengkap dengan hitung mundur di notifikasi. Tetap jalan saat layar mati kalau HP-mu mengizinkan.
+- **Tampil seperti Discord.** Quest menampilkan gambar game, hadiah, dan tanggal berakhirnya.
 - **Memisahkan profil.** Tiap profil login dengan akun Discord sendiri. Hanya satu yang aktif dalam satu waktu.
 - **Hanya menampilkan data dari Discord.** Quest, hadiah, dan Orbs diambil dari akun itu sendiri.
 - **Mengantar klaim.** Tombol Klaim membuka Discord di quest itu. Kamu yang menekan tombolnya dan mengisi captcha.
-- **Membantu quest game.** Discord hanya menghitungnya di komputer, jadi nonquest menyediakan tombol ikut dan panduannya.
+- **Punya cara lebih aman untuk quest game.** Untuk quest itu, nonquest mengaku sebagai aplikasi desktop, dan Discord bisa menghukumnya. Ada juga panduan menyelesaikannya di komputer.
 - **Memperbarui diri** dari rilis GitHub, setelah memeriksa file dan tanda tangannya.
 
 | Jenis quest | Di HP |
 |---|---|
 | Tonton | Jalan di nonquest |
-| Main, Stream | Ikut di sini, main di komputer |
-| Konsol, pencapaian | Ikut di sini, main di game-nya |
+| Main | Jalan di nonquest, risiko akun lebih besar |
+| Stream, aktivitas | Sudah ada, tapi belum terbukti dengan quest asli |
+| Khusus konsol | Ikut di sini, main di Xbox atau PlayStation-mu |
+| Pencapaian | Ikut di sini, main di game-nya |
 
 ## Cara pasang
 
 1. Ambil APK dari [Releases](https://github.com/nonceleste/nonquest/releases). Butuh Android 8.0 atau lebih baru.
 2. Buka filenya dan izinkan pemasangan.
 3. Buka profilmu di nonquest, ketuk **Login**, lalu login di halaman Discord sendiri.
+4. Saat memulai antrean pertama, izinkan nonquest berjalan di latar belakang. HP Infinix, Xiaomi, OPPO, vivo, dan sejenisnya juga butuh autostart, kalau tidak antreannya berhenti.
 
 ## Privasi
 
-- Kamu login di halaman Discord. nonquest tidak membaca atau menyimpan password maupun token-mu.
+- Kamu login di halaman Discord. nonquest tidak menyimpan password maupun token-mu. Token yang kamu tempel langsung diteruskan ke halaman itu.
 - Tiap profil menyimpan sesi Discord-nya di HP-mu, terpisah dari yang lain.
 - Tidak ada server nonquest dan tidak ada analitik. Aplikasi hanya menghubungi Discord, dan GitHub untuk pembaruan.
 

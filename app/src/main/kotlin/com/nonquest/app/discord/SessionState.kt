@@ -9,6 +9,7 @@ data class SessionState(
     val phase: SessionPhase = SessionPhase.IDLE,
     val userId: String = "",
     val userName: String = "",
+    val handle: String = "",
     val avatar: String = "",
     val decoration: String = "",
     val nitro: Boolean = false,
@@ -28,7 +29,7 @@ fun SessionState.reduce(message: PageMessage, now: Long): SessionState = when (m
         "waiting" -> copy(refreshing = false, problem = "Discord is not answering yet. Check your connection.")
         "signed_in" -> {
             val kept = if (userId == message.userId) this else SessionState()
-            kept.copy(phase = SessionPhase.SIGNED_IN, userId = message.userId, userName = message.userName, avatar = message.avatar, decoration = message.decoration, nitro = message.nitro, problem = null)
+            kept.copy(phase = SessionPhase.SIGNED_IN, userId = message.userId, userName = message.userName, handle = message.handle, avatar = message.avatar, decoration = message.decoration, nitro = message.nitro, problem = null)
         }
         else -> this
     }

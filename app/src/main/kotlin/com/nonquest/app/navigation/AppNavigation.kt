@@ -1,5 +1,7 @@
 package com.nonquest.app.navigation
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
@@ -7,11 +9,10 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.NewReleases
@@ -35,6 +36,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -49,10 +51,13 @@ import com.nonquest.app.accounts.AccountStore
 import com.nonquest.app.discord.DiscordSession
 import com.nonquest.app.discord.QUEST_HOME
 import com.nonquest.app.i18n.tr
+import com.nonquest.app.notice.Battery
+import com.nonquest.app.notice.Destination
+import com.nonquest.app.quests.Quest
+import com.nonquest.app.quests.QuestFilter
 import com.nonquest.app.queue.QuestDesk
 import com.nonquest.app.queue.QueuePhase
 import com.nonquest.app.ui.common.GuideHost
-import com.nonquest.app.ui.common.GuideTarget
 import com.nonquest.app.ui.common.LocalGuide
 import com.nonquest.app.ui.common.Motion
 import com.nonquest.app.ui.common.SpotlightGuideOverlay
@@ -66,14 +71,20 @@ import com.nonquest.app.ui.more.PcPage
 import com.nonquest.app.ui.more.PrivacyPage
 import com.nonquest.app.ui.more.QuestSettingsPage
 import com.nonquest.app.ui.quests.AccountActions
-import com.nonquest.app.ui.quests.AccountNameDialog
 import com.nonquest.app.ui.quests.ConfirmDialog
-import com.nonquest.app.ui.quests.QuestsScreen
+import com.nonquest.app.ui.quests.NewProfileDialog
+import com.nonquest.app.ui.quests.ProfilePage
+import com.nonquest.app.ui.quests.ProfilesScreen
+import com.nonquest.app.ui.quests.QuestFocus
+import com.nonquest.app.ui.quests.QuestsPage
+import com.nonquest.app.ui.quests.RenameDialog
+import com.nonquest.app.ui.quests.TokenDialog
 import com.nonquest.app.ui.quests.rememberQuestView
 import com.nonquest.app.ui.queue.QueueScreen
 import com.nonquest.app.ui.updates.UpdatesScreen
 import com.nonquest.app.ui.welcome.Onboarding
 import com.nonquest.app.update.Updater
+import kotlinx.coroutines.flow.MutableStateFlow
 
 private const val DISCORD_PAGE = "discord/page"
 
@@ -83,6 +94,9 @@ private enum class Tab(val label: String, val selected: ImageVector, val unselec
     UPDATES("Updates", Icons.Rounded.NewReleases, Icons.Outlined.NewReleases),
     MORE("More", Icons.Rounded.MoreHoriz, Icons.Outlined.MoreHoriz)
 }
+
+/** The Profiles tab goes deeper in this order, and back the same way. */
+private enum class Place { LIST, PROFILE, QUESTS }
 
 private fun tabIndex(route: String?) = Tab.entries.indexOfFirst { it.name == route }
 
@@ -99,7 +113,7 @@ private fun exit(from: String?, to: String?, otherwise: ExitTransition): ExitTra
 }
 
 @Composable
-fun AppNavigation(session: DiscordSession, store: AccountStore, prefs: AppPrefs, desk: QuestDesk, updater: Updater, splashGone: Boolean, introDone: Boolean, onWordmarkPlaced: (Rect) -> Unit) {
+fun AppNavigation(session: DiscordSession, store: AccountStore, prefs: AppPrefs, desk: QuestDesk, updater: Updater, request: MutableStateFlow<Destination?>, splashGone: Boolean, introDone: Boolean, onWordmarkPlaced: (Rect) -> Unit) {
     val nav = rememberNavController()
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route
@@ -108,7 +122,9 @@ fun AppNavigation(session: DiscordSession, store: AccountStore, prefs: AppPrefs,
     val accounts by store.accounts.collectAsStateWithLifecycle()
     val guide = remember { GuideHost(prefs) }
     var dialog by remember { mutableStateOf<AccountDialog?>(null) }
-    var profileOpen by rememberSaveable { mutableStateOf(false) }
+    var place by rememberSaveable { mutableStateOf(Place.LIST) }
+    var focus by remember { mutableStateOf<QuestFocus?>(null) }
+    val context = LocalContext.current
 
     fun openTab(tab: Tab) = nav.navigate(tab.name) {
         popUpTo(nav.graph.findStartDestination().id) { saveState = true }
@@ -125,18 +141,53 @@ fun AppNavigation(session: DiscordSession, store: AccountStore, prefs: AppPrefs,
         nav.navigate(DISCORD_PAGE) { launchSingleTop = true }
     }
 
+    fun signInWith(token: String) {
+        session.signInWith(token)
+        nav.navigate(DISCORD_PAGE) { launchSingleTop = true }
+    }
+
     fun switchTo(account: Account) {
         desk.queue.pause()
         session.switchTo(account.id)
-        profileOpen = true
+        place = Place.PROFILE
     }
 
     fun openPc() = nav.navigate(MorePage.PC.route) { launchSingleTop = true }
 
-    val questView = rememberQuestView(state, desk, prefs, onStarted = { openTab(Tab.QUEUE) }, onOpenPc = ::openPc) {
+    val questView = rememberQuestView(state, desk, prefs, onStarted = { openTab(Tab.QUEUE) }) {
         session.openQuest(it.id, claim = it.readyToClaim)
         nav.navigate(DISCORD_PAGE) { launchSingleTop = true }
     }
+    // A saved tab would bring Discord's page back with it.
+    fun backToStart() = nav.popBackStack(Tab.PROFILES.name, inclusive = false)
+
+    /** Null shows the top of the list, where the rewards are. */
+    fun showQuests(quest: Quest?) {
+        desk.filter.value = QuestFilter()
+        focus = QuestFocus(quest?.id)
+        place = Place.QUESTS
+    }
+
+    fun openRewards() {
+        showQuests(null)
+        if (!backToStart()) openTab(Tab.PROFILES)
+    }
+
+    val requested by request.collectAsStateWithLifecycle()
+    LaunchedEffect(requested, welcomed) {
+        if (!welcomed) return@LaunchedEffect
+        when (requested) {
+            Destination.REWARDS -> openRewards()
+            Destination.QUEUE -> {
+                backToStart()
+                openTab(Tab.QUEUE)
+            }
+            Destination.HOME, null -> Unit
+        }
+        request.value = null
+    }
+    val running = questView.queue.phase == QueuePhase.RUNNING
+    LaunchedEffect(running) { if (running && !prefs.batteryAsked && !Battery.isExempt(context)) dialog = AccountDialog.Battery }
     val update by updater.state.collectAsStateWithLifecycle()
     LaunchedEffect(updater) { updater.checkDaily() }
     // Rewards may have been claimed in the Discord app meanwhile.
@@ -153,30 +204,52 @@ fun AppNavigation(session: DiscordSession, store: AccountStore, prefs: AppPrefs,
                 enterTransition = { enter(initialState.destination.route, targetState.destination.route, Motion.subScreenEnter()) },
                 exitTransition = { exit(initialState.destination.route, targetState.destination.route, Motion.subScreenExit()) },
                 popEnterTransition = { enter(initialState.destination.route, targetState.destination.route, Motion.subScreenPopEnter()) },
-                popExitTransition = { exit(initialState.destination.route, targetState.destination.route, Motion.subScreenPopExit()) },
-                modifier = if (showBar) Modifier.navigationBarsPadding().padding(bottom = NotchedBarSurfaceHeight) else Modifier
+                popExitTransition = { exit(initialState.destination.route, targetState.destination.route, Motion.subScreenPopExit()) }
             ) {
                 composable(Tab.PROFILES.name) {
-                    QuestsScreen(
-                        state = state,
-                        accounts = accounts,
-                        actions = AccountActions(
-                            onOpen = { openPage() },
-                            onOpenQuests = { openPage(QUEST_HOME) },
-                            onRefresh = session::refresh,
-                            onSwitch = { if (questView.queue.phase == QueuePhase.RUNNING) dialog = AccountDialog.Switch(it) else switchTo(it) },
-                            onRename = { dialog = AccountDialog.Rename(it) },
-                            onSignOut = { dialog = AccountDialog.SignOut },
-                            onDelete = { dialog = AccountDialog.Delete(it) }
-                        ),
-                        view = questView,
-                        open = profileOpen,
-                        onOpenChange = { profileOpen = it },
-                        showWordmark = introDone,
-                        onWordmarkPlaced = onWordmarkPlaced
-                    )
+                    BackHandler(enabled = place != Place.LIST) { place = Place.entries[place.ordinal - 1] }
+                    AnimatedContent(
+                        place,
+                        transitionSpec = {
+                            if (targetState > initialState) Motion.subScreenEnter() togetherWith Motion.subScreenExit()
+                            else Motion.subScreenPopEnter() togetherWith Motion.subScreenPopExit()
+                        },
+                        label = "profilePlace"
+                    ) { shown ->
+                        when (shown) {
+                            Place.LIST -> ProfilesScreen(
+                                state, accounts, questView,
+                                onOpen = {
+                                    when {
+                                        it.id == accounts.activeId -> place = Place.PROFILE
+                                        questView.queue.phase == QueuePhase.RUNNING -> dialog = AccountDialog.Switch(it)
+                                        else -> switchTo(it)
+                                    }
+                                },
+                                onAdd = { dialog = AccountDialog.Add },
+                                showWordmark = introDone,
+                                onWordmarkPlaced = onWordmarkPlaced
+                            )
+                            Place.PROFILE -> ProfilePage(
+                                accounts.active, state, questView,
+                                canDelete = accounts.others.isNotEmpty(),
+                                actions = AccountActions(
+                                    onOpen = { openPage() },
+                                    onToken = { dialog = AccountDialog.Token },
+                                    onOpenQuests = { openPage(QUEST_HOME) },
+                                    onRefresh = session::refresh,
+                                    onRename = { dialog = AccountDialog.Rename(it) },
+                                    onSignOut = { dialog = AccountDialog.SignOut },
+                                    onDelete = { dialog = AccountDialog.Delete(it) }
+                                ),
+                                onBack = { place = Place.LIST },
+                                onOpenQuests = ::showQuests
+                            )
+                            Place.QUESTS -> QuestsPage(state, questView, focus, onFocused = { focus = null }, onBack = { place = Place.PROFILE })
+                        }
+                    }
                 }
-                composable(Tab.QUEUE.name) { QueueScreen(questView, onOpenQuests = { profileOpen = true; openTab(Tab.PROFILES) }) }
+                composable(Tab.QUEUE.name) { QueueScreen(questView, onOpenQuests = { showQuests(null); openTab(Tab.PROFILES) }) }
                 composable(Tab.UPDATES.name) { UpdatesScreen(updater) }
                 composable(Tab.MORE.name) { MoreScreen { page -> nav.navigate(page.route) { launchSingleTop = true } } }
                 composable(MorePage.APPEARANCE.route) { AppearancePage(prefs, ::back) }
@@ -184,16 +257,14 @@ fun AppNavigation(session: DiscordSession, store: AccountStore, prefs: AppPrefs,
                 composable(MorePage.PRIVACY.route) { PrivacyPage(accounts.active.signedIn, { dialog = AccountDialog.SignOut }, ::back) }
                 composable(MorePage.HELP.route) { HelpPage(::back) }
                 composable(MorePage.PC.route) { PcPage(::back) }
-                composable(MorePage.ABOUT.route) { AboutPage(prefs, ::openPc, ::back) }
-                composable(DISCORD_PAGE) { DiscordPageScreen(session, desk, prefs, ::openPc, ::back) }
+                composable(MorePage.ABOUT.route) { AboutPage(::openPc, ::back) }
+                composable(DISCORD_PAGE) { DiscordPageScreen(session, desk, prefs, ::openRewards, ::back) }
             }
             if (showBar) {
-                NotchedBottomNavBar(
-                    items = Tab.entries.map { NavBarTabItem(it.name, tr(it.label), it.selected, it.unselected, marked = it == Tab.UPDATES && update.release != null) },
+                FloatingNavBar(
+                    items = Tab.entries.map { NavBarItem(tr(it.label), it.selected, it.unselected, if (it == Tab.PROFILES) accounts.active.avatar else "", marked = it == Tab.UPDATES && update.release != null) },
                     selectedIndex = tabIndex(route),
-                    onSelect = { openTab(Tab.entries[it]) },
-                    onCenterAction = { dialog = AccountDialog.Add },
-                    onCenterActionPositioned = { guide.place(GuideTarget.CENTER_BUTTON, it) },
+                    onSelect = { if (it == tabIndex(route) && it == Tab.PROFILES.ordinal) place = Place.LIST else openTab(Tab.entries[it]) },
                     modifier = Modifier.align(Alignment.BottomCenter)
                 )
             }
@@ -210,12 +281,9 @@ fun AppNavigation(session: DiscordSession, store: AccountStore, prefs: AppPrefs,
     when (val shown = dialog) {
         null -> Unit
         AccountDialog.Add -> if (session.supportsProfiles) {
-            AccountNameDialog(
-                title = tr("New profile"),
-                detail = tr("Sign in with your own Discord account next. Your other profiles stay signed in."),
+            NewProfileDialog(
                 initial = accounts.suggestedName(),
-                confirm = tr("Create"),
-                onConfirm = { dismiss(); desk.queue.pause(); session.addAccount(it); profileOpen = true; openPage() },
+                onConfirm = { name, token -> dismiss(); desk.queue.pause(); session.addAccount(name); place = Place.PROFILE; if (token == null) openPage() else signInWith(token) },
                 onDismiss = dismiss
             )
         } else {
@@ -228,17 +296,23 @@ fun AppNavigation(session: DiscordSession, store: AccountStore, prefs: AppPrefs,
                 cancel = false
             )
         }
-        is AccountDialog.Rename -> AccountNameDialog(
-            title = tr("Rename profile"),
-            detail = null,
+        AccountDialog.Battery -> ConfirmDialog(
+            title = tr("Keep running with the screen off?"),
+            detail = tr("Many phones close apps soon after the screen turns off, and the queue would stop. Android asks you next. Your quests are already running."),
+            confirm = tr("Allow"),
+            onConfirm = { dismiss(); prefs.batteryAsked = true; Battery.ask(context) },
+            onDismiss = { dismiss(); prefs.batteryAsked = true },
+            dismissLabel = tr("Not now")
+        )
+        is AccountDialog.Rename -> RenameDialog(
             initial = shown.account.name,
-            confirm = tr("Save"),
             onConfirm = { dismiss(); store.change { rename(shown.account.id, it) } },
             onDismiss = dismiss
         )
+        AccountDialog.Token -> TokenDialog(onConfirm = { dismiss(); signInWith(it) }, onDismiss = dismiss)
         AccountDialog.SignOut -> ConfirmDialog(
             title = tr("Sign out?"),
-            detail = tr("This clears the Discord session of %s on this phone. Other profiles stay signed in.", accounts.active.name),
+            detail = tr("This clears the Discord session of %s on this phone. Other profiles stay signed in.", accounts.active.title),
             confirm = tr("Sign out"),
             onConfirm = { dismiss(); desk.queue.stop(); session.signOut() },
             onDismiss = dismiss,
@@ -246,16 +320,16 @@ fun AppNavigation(session: DiscordSession, store: AccountStore, prefs: AppPrefs,
         )
         is AccountDialog.Switch -> ConfirmDialog(
             title = tr("Pause the running quest?"),
-            detail = tr("A quest runs on %s. It pauses when you open %s, and you can resume it later.", accounts.active.name, shown.account.name),
+            detail = tr("A quest runs on %s. It pauses when you open %s, and you can resume it later.", accounts.active.title, shown.account.title),
             confirm = tr("Switch"),
             onConfirm = { dismiss(); switchTo(shown.account) },
             onDismiss = dismiss
         )
         is AccountDialog.Delete -> ConfirmDialog(
-            title = tr("Delete %s?", shown.account.name),
+            title = tr("Delete %s?", shown.account.title),
             detail = tr("This removes the profile and its Discord session from this phone. Your Discord account itself is not deleted."),
             confirm = tr("Delete"),
-            onConfirm = { dismiss(); if (shown.account.id == accounts.activeId) desk.queue.stop(); session.delete(shown.account.id) },
+            onConfirm = { dismiss(); if (shown.account.id == accounts.activeId) desk.queue.stop(); session.delete(shown.account.id); place = Place.LIST },
             onDismiss = dismiss,
             danger = true
         )
@@ -265,6 +339,8 @@ fun AppNavigation(session: DiscordSession, store: AccountStore, prefs: AppPrefs,
 private sealed interface AccountDialog {
     data object Add : AccountDialog
     data object SignOut : AccountDialog
+    data object Battery : AccountDialog
+    data object Token : AccountDialog
     data class Rename(val account: Account) : AccountDialog
     data class Switch(val account: Account) : AccountDialog
     data class Delete(val account: Account) : AccountDialog

@@ -111,6 +111,18 @@ class DiscordSession(private val app: Context, private val accounts: AccountStor
         obtainPage()?.loadUrl(url)
     }
 
+    /** Kept only until Discord's sign-in page is there to take it, and never written down. */
+    private var token: String? = null
+    private var triedToken = false
+    private val _tokenRefused = MutableStateFlow(false)
+    val tokenRefused: StateFlow<Boolean> = _tokenRefused.asStateFlow()
+
+    fun signInWith(token: String) {
+        this.token = requireNotNull(cleanToken(token))
+        _tokenRefused.value = false
+        open(DISCORD_LOGIN)
+    }
+
     /** Opens Discord's page at one quest and marks Discord's own button there. Only the user presses it. */
     fun openQuest(id: String, claim: Boolean) {
         require(id.all(Char::isDigit))
@@ -191,6 +203,8 @@ class DiscordSession(private val app: Context, private val accounts: AccountStor
     override suspend fun enroll(id: String) = request("enroll", id)
 
     override suspend fun watch(id: String, timestamp: Int) = request("watch", id, "{timestamp:$timestamp}")
+
+    override suspend fun beat(id: String, terminal: Boolean) = request("beat", id, "{terminal:$terminal}")
 
     override suspend fun reload() {
         val before = _state.value.syncedAt
@@ -284,6 +298,9 @@ class DiscordSession(private val app: Context, private val accounts: AccountStor
 
     private fun closePage() {
         endClaim()
+        token = null
+        triedToken = false
+        _tokenRefused.value = false
         _page.value?.run {
             stopLoading()
             (parent as? ViewGroup)?.removeView(this)
@@ -315,11 +332,15 @@ class DiscordSession(private val app: Context, private val accounts: AccountStor
         }
         if (!online && message is PageMessage.Session && message.state == "unsupported") return
         val next = _state.value.reduce(message, System.currentTimeMillis())
+        if (triedToken && next.phase in setOf(SessionPhase.SIGNED_IN, SessionPhase.SIGNED_OUT)) {
+            triedToken = false
+            _tokenRefused.value = next.phase == SessionPhase.SIGNED_OUT
+        }
         if (next.phase == SessionPhase.SIGNED_IN) {
-            accounts.change { update(active.id) { it.copy(signedIn = true, userName = next.userName, avatar = next.avatar, decoration = next.decoration, lastSyncedAt = next.syncedAt ?: it.lastSyncedAt) } }
+            accounts.change { update(active.id) { it.copy(signedIn = true, userName = next.userName, handle = next.handle, avatar = next.avatar, decoration = next.decoration, lastSyncedAt = next.syncedAt ?: it.lastSyncedAt) } }
             if (message is PageMessage.Quests) {
                 val shown = next.quests.visibleAt(System.currentTimeMillis())
-                accounts.change { update(active.id) { it.copy(readyQuests = shown.count { quest -> quest.readyToClaim }, openQuests = shown.count { quest -> !quest.completed }) } }
+                accounts.change { update(active.id) { it.copy(orbs = message.orbs.takeIf { orbs -> orbs >= 0 } ?: it.orbs, banner = message.banner ?: it.banner, bannerColor = if (message.banner == null) it.bannerColor else message.bannerColor, readyQuests = shown.count { quest -> quest.readyToClaim }, openQuests = shown.count { quest -> !quest.completed }, rewardUntil = shown.filter { quest -> quest.readyToClaim && quest.claimUntil > 0 }.minOfOrNull { quest -> quest.claimUntil }) } }
             }
         }
         if (next.phase == SessionPhase.SIGNED_OUT) accounts.change { update(active.id) { it.copy(signedIn = false) } }
@@ -363,6 +384,8 @@ class DiscordSession(private val app: Context, private val accounts: AccountStor
                 if (isMainFrame) PageMessage.parse(message.data)?.let(::receive)
             }
             if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                WebViewCompat.addDocumentStartJavaScript(this, pageAgentScript(settings.userAgentString), setOf(DISCORD_ORIGIN))
+                settings.userAgentString = DISCORD_APP_AGENT
                 WebViewCompat.addDocumentStartJavaScript(this, layout, setOf(DISCORD_ORIGIN))
             }
             webViewClient = Client()
@@ -384,6 +407,12 @@ class DiscordSession(private val app: Context, private val accounts: AccountStor
         }
 
         override fun onPageFinished(view: WebView, url: String?) {
+            token?.takeIf { url?.startsWith(DISCORD_LOGIN) == true }?.let {
+                token = null
+                triedToken = true
+                runOnDiscord(tokenScript(it))
+                return
+            }
             _loading.value = false
             runOnDiscord(layout)
             (questToShow ?: _claiming.value?.id)?.let { runOnDiscord("window.__nonquestLayout?.showQuest('$it')") }

@@ -4,9 +4,10 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.content.edit
 import com.nonquest.app.i18n.AppLanguage
+import com.nonquest.app.quests.ClaimPlace
+import java.util.Locale
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import java.util.Locale
 
 class AppPrefs(context: Context) {
     private val store: SharedPreferences = context.getSharedPreferences("app", Context.MODE_PRIVATE)
@@ -20,16 +21,21 @@ class AppPrefs(context: Context) {
     private val _followSystem = MutableStateFlow(store.getBoolean("follow_system", false))
     val followSystem = _followSystem.asStateFlow()
 
-    private val _claimHere = MutableStateFlow(store.getBoolean("claim_here", false))
-    val claimHere = _claimHere.asStateFlow()
+    private val _claimPlace = MutableStateFlow(ClaimPlace.entries.find { it.name == store.getString("claim_place", null) } ?: oldClaimPlace())
+    val claimPlace = _claimPlace.asStateFlow()
 
-    /** True once GitHub showed the repository, so its links open a real page. */
-    private val _repoPublic = MutableStateFlow(store.getBoolean("repo_public", false))
-    val repoPublic = _repoPublic.asStateFlow()
+    // Version 0.0.1 had a switch, which only counts when the user touched it.
+    private fun oldClaimPlace(): ClaimPlace? =
+        if ("claim_here" !in store) null else if (store.getBoolean("claim_here", false)) ClaimPlace.HERE else ClaimPlace.APP
 
     var updateCheckedAt: Long
         get() = store.getLong("update_checked_at", 0)
         set(value) = store.edit { putLong("update_checked_at", value) }
+
+    /** The battery question comes once. After that it is a row under More, Quests. */
+    var batteryAsked: Boolean
+        get() = store.getBoolean("battery_asked", false)
+        set(value) = store.edit { putBoolean("battery_asked", value) }
 
     val language: AppLanguage get() = AppLanguage.fromCode(store.getString("language", null) ?: Locale.getDefault().language.replace("in", "id"))
 
@@ -39,8 +45,16 @@ class AppPrefs(context: Context) {
     }
 
     fun setWelcomed(value: Boolean = true) = save("welcomed", value, _welcomed)
-    fun setClaimHere(value: Boolean) = save("claim_here", value, _claimHere)
-    fun setRepoPublic(value: Boolean) = save("repo_public", value, _repoPublic)
+
+    /** Null asks again at the next claim. */
+    fun setClaimPlace(value: ClaimPlace?) {
+        store.edit {
+            remove("claim_here")
+            putString("claim_place", value?.name)
+        }
+        _claimPlace.value = value
+    }
+
     fun setDarkTheme(value: Boolean) = save("dark_theme", value, _darkTheme)
     fun setFollowSystem(value: Boolean) = save("follow_system", value, _followSystem)
 

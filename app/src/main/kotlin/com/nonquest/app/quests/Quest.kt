@@ -9,8 +9,13 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.ceil
 
-/** Discord only counts play time reported by its own desktop app, so watching is what a phone can do. */
 private val WATCH_TASKS = setOf("WATCH_VIDEO", "WATCH_VIDEO_ON_MOBILE")
+
+/** Run with heartbeats. Discord may refuse them from a phone, and the queue then says so. */
+val HEARTBEAT_TASKS = setOf("PLAY_ON_DESKTOP", "STREAM_ON_DESKTOP", "PLAY_ACTIVITY")
+
+/** The main task only when a quest has no computer task. Discord answers 403 to heartbeats for these. */
+private val CONSOLE_TASKS = setOf("PLAY_ON_XBOX", "PLAY_ON_PLAYSTATION")
 
 @Serializable
 data class Quest(
@@ -22,6 +27,14 @@ data class Quest(
     val orbs: Int = 0,
     val premiumOrbs: Int = 0,
     val image: String = "",
+    /** The wide picture at the top of a quest card. */
+    val cover: String = "",
+    /** Even wider, for the top of a card, with [logo] and [publisher] written over it. */
+    val hero: String = "",
+    val logo: String = "",
+    val publisher: String = "",
+    /** The avatar decoration this quest gives, on a clear background. */
+    val decoration: String = "",
     val task: String = "",
     val target: Double = 0.0,
     val progress: Double = 0.0,
@@ -31,14 +44,13 @@ data class Quest(
     val expiresAt: Long = 0,
     val claimUntil: Long = 0,
     val claimedAt: Long = 0,
-    /** The play time counts on a console too. */
-    val console: Boolean = false,
     val enrolled: Boolean = false,
     val completed: Boolean = false,
     val claimed: Boolean = false
 ) {
     val readyToClaim: Boolean get() = completed && !claimed
-    val canRun: Boolean get() = task in WATCH_TASKS && target > 0 && !completed
+    val canRun: Boolean get() = (task in WATCH_TASKS || task in HEARTBEAT_TASKS) && target > 0 && !completed
+    val needsConsole: Boolean get() = task in CONSOLE_TASKS
     val secondsLeft: Double get() = (target - progress).coerceAtLeast(0.0)
     val inProgress: Boolean get() = enrolled && !completed
     val fraction: Float get() = if (completed) 1f else if (target > 0) (progress / target).toFloat().coerceIn(0f, 1f) else 0f
@@ -71,13 +83,14 @@ fun Quest.subtitle(): String = when {
     else -> "$name ($game)"
 }
 
-fun Quest.statusLine(now: Long = System.currentTimeMillis()): String = when {
+fun Quest.statusLine(nitro: Boolean = false): String = when {
     claimed -> if (claimedAt > 0) tr("Claimed %s", dateLabel(claimedAt)) else tr("Claimed")
     readyToClaim -> if (claimUntil > 0) tr("Claim before %s", dateLabel(claimUntil)) else tr("Ready to claim")
-    else -> listOfNotNull(if (enrolled) tr("%s, joined", taskLabel()) else taskLabel(), endLabel(now)).joinToString(", ")
+    progress > 0 && target > 0 -> tr("%s of %s, %s left", elapsedLabel(progress), durationLabel(target), durationLabel(secondsLeft))
+    else -> goal(nitro)
 }
 
-private fun Quest.endLabel(now: Long): String? {
+fun Quest.endLabel(now: Long = System.currentTimeMillis()): String? {
     val minutes = (expiresAt - now) / 60_000
     return when {
         expiresAt == 0L || minutes < 0 -> null
@@ -90,22 +103,28 @@ private fun Quest.endLabel(now: Long): String? {
 fun dateLabel(millis: Long): String =
     DateTimeFormatter.ofPattern("d\u00a0MMM", Locale.forLanguageTag(AppLanguage.current.code)).format(Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()))
 
-fun Quest.taskLabel(): String {
-    val label = when (task) {
-        "WATCH_VIDEO", "WATCH_VIDEO_ON_MOBILE" -> tr("Watch")
-        "PLAY_ON_DESKTOP" -> if (console) tr("Play on PC or console") else tr("Play on a computer")
-        "PLAY_ACTIVITY" -> tr("Activity")
-        "STREAM_ON_DESKTOP" -> tr("Stream on a computer")
-        "PLAY_ON_XBOX", "PLAY_ON_PLAYSTATION" -> tr("Play on a console")
-        "ACHIEVEMENT_IN_GAME", "ACHIEVEMENT_IN_ACTIVITY" -> return tr("Achievement in the game")
-        else -> return tr("Unknown task")
-    }
-    return when {
-        target <= 0 -> label
-        progress > 0 && !completed -> "$label, ${tr("%s of %s", durationLabel(progress), durationLabel(target))}"
-        else -> "$label, ${durationLabel(target)}"
+/** What to do and what for, in one sentence. */
+fun Quest.goal(nitro: Boolean = false): String {
+    val time = durationLabel(target)
+    val prize = title(nitro)
+    return when (task) {
+        "WATCH_VIDEO", "WATCH_VIDEO_ON_MOBILE" -> tr("Watch the video of %s for %s and get %s.", subtitle(), time, prize)
+        "PLAY_ON_DESKTOP" -> tr("Play %s for %s and get %s.", subtitle(), time, prize)
+        "PLAY_ON_XBOX", "PLAY_ON_PLAYSTATION" -> tr("Play %s on a console for %s and get %s.", subtitle(), time, prize)
+        "STREAM_ON_DESKTOP" -> tr("Stream %s for %s and get %s.", subtitle(), time, prize)
+        "PLAY_ACTIVITY" -> tr("Play the activity of %s for %s and get %s.", subtitle(), time, prize)
+        "ACHIEVEMENT_IN_GAME", "ACHIEVEMENT_IN_ACTIVITY" -> tr("Reach the achievement in %s and get %s.", subtitle(), prize)
+        else -> tr("Unknown task")
     }
 }
 
+fun finishedLabel(count: Int): String = if (count == 1) tr("1 quest finished") else tr("%s quests finished", count)
+
+/** Counts only full minutes, so the time done and the time left add up. */
+fun elapsedLabel(seconds: Double): String = durationLabel(if (seconds < SHORT) seconds else seconds - seconds % 60)
+
 fun durationLabel(seconds: Double): String =
-    if (seconds < 60) tr("%s sec", ceil(seconds).toInt()) else tr("%s min", ceil(seconds / 60).toInt())
+    if (seconds < SHORT && seconds != 60.0) tr("%s sec", ceil(seconds).toInt()) else tr("%s min", ceil(seconds / 60).toInt())
+
+/** Below this, rounding to minutes would tell a very different time. */
+private const val SHORT = 120

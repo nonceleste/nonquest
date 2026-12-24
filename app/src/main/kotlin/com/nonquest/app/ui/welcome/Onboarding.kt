@@ -37,6 +37,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -63,6 +64,7 @@ import com.nonquest.app.AppPrefs
 import com.nonquest.app.i18n.AppLanguage
 import com.nonquest.app.i18n.tr
 import com.nonquest.app.ui.common.Motion
+import com.nonquest.app.ui.common.TermsList
 import com.nonquest.app.ui.common.WideButton
 import com.nonquest.app.ui.intro.NonquestWordmark
 
@@ -174,17 +176,37 @@ private fun LookStep(prefs: AppPrefs, onNext: () -> Unit) {
 
 @Composable
 private fun RulesStep(onNext: () -> Unit) {
-    var risk by rememberSaveable { mutableStateOf(false) }
-    var own by rememberSaveable { mutableStateOf(false) }
-    StepPage(tr("Before you start"), tr("Please read and accept both."), { WideButton(tr("Continue"), enabled = risk && own, onClick = onNext) }) {
-        Agreement(tr("I understand the risk"), tr("Discord discourages quest automation. It can warn or restrict my account."), risk) { risk = it }
-        Agreement(tr("I use my own account"), tr("I sign in on Discord\u2019s own page. nonquest does not read or store my password or token."), own) { own = it }
-    }
+    var agreed by rememberSaveable { mutableStateOf(false) }
+    val scheme = MaterialTheme.colorScheme
+    StepPage(
+        tr("Terms of use"), tr("Please read these points before you use nonquest."),
+        {
+            HorizontalDivider(color = scheme.outlineVariant)
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).toggleable(agreed, role = Role.Checkbox) { agreed = it }.padding(vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                CheckMark(agreed)
+                Text(tr("I have read and agree to the terms of use."), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+            }
+            WideButton(tr("Agree and continue"), enabled = agreed, onClick = onNext)
+        }
+    ) { TermsList() }
+}
+
+@Composable
+private fun CheckMark(checked: Boolean) {
+    val shape = RoundedCornerShape(8.dp)
+    val scheme = MaterialTheme.colorScheme
+    Box(
+        Modifier.size(26.dp).clip(shape).background(if (checked) scheme.primary else Color.Transparent).border(2.dp, if (checked) scheme.primary else scheme.outline, shape),
+        contentAlignment = Alignment.Center
+    ) { if (checked) Icon(Icons.Rounded.Check, contentDescription = null, tint = scheme.onPrimary, modifier = Modifier.size(18.dp)) }
 }
 
 @Composable
 private fun Agreement(title: String, detail: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    val box = RoundedCornerShape(9.dp)
     val scheme = MaterialTheme.colorScheme
     Row(
         Modifier
@@ -195,10 +217,7 @@ private fun Agreement(title: String, detail: String, checked: Boolean, onChange:
             .padding(18.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Box(
-            Modifier.size(26.dp).clip(box).background(if (checked) scheme.primary else Color.Transparent).border(2.dp, if (checked) scheme.primary else scheme.outline, box),
-            contentAlignment = Alignment.Center
-        ) { if (checked) Icon(Icons.Rounded.Check, contentDescription = null, tint = scheme.onPrimary, modifier = Modifier.size(18.dp)) }
+        CheckMark(checked)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             Text(detail, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)

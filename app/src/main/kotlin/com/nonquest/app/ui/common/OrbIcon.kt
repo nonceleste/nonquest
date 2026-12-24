@@ -3,12 +3,10 @@ package com.nonquest.app.ui.common
 import android.animation.ValueAnimator
 import android.os.SystemClock
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -19,7 +17,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.res.imageResource
@@ -63,14 +60,11 @@ fun OrbIcon(size: Dp, modifier: Modifier = Modifier) {
     }
 }
 
+/** The balance looks the same wherever it stands: the Orb and the number, without a box. */
 @Composable
-fun OrbBalance(orbs: Int) {
-    Row(
-        Modifier.clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.surfaceContainer).padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        OrbIcon(20.dp)
-        Text(formatCount(orbs), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+fun OrbBalance(orbs: Int, modifier: Modifier = Modifier) {
+    Row(modifier.padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+        OrbIcon(22.dp)
+        Text(formatCount(orbs), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
     }
 }

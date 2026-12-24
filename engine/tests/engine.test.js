@@ -10,8 +10,8 @@ const { normalizeQuest, normalizeQuests } = require('../src/quests');
 const raw = (overrides = {}) => ({
   id: '123',
   config: {
-    messages: { quest_name: 'Harbor', game_title: 'Harbor Kings' },
-    assets: { game_tile: 'tile.png' },
+    messages: { quest_name: 'Harbor', game_title: 'Harbor Kings', game_publisher: 'Harbor Inc' },
+    assets: { game_tile: 'tile.png', hero: 'quests/9/hero.jpg', quest_bar_hero: 'bar.mp4', logotype: 'PLACEHOLDER', logotype_dark: 'logo.png' },
     rewards_config: { rewards: [{ type: 4, orb_quantity: 1200, premium_orb_quantity: 1440 }] },
     task_config_v2: { tasks: { WATCH_VIDEO: { target: 40 } } },
     expires_at: '2099-01-01T00:00:00Z'
@@ -20,7 +20,7 @@ const raw = (overrides = {}) => ({
   ...overrides
 });
 
-function runPage({ path = '/channels/@me', user = { id: '42', username: 'tester' }, get, post = () => {}, changed = false }) {
+function runPage({ path = '/channels/@me', user = { id: '42', username: 'tester' }, get, post = () => {}, changed = false, channels = [] }) {
   const messages = [];
   const state = { user };
   const users = { getCurrentUser: () => state.user, getUser() {} };
@@ -30,7 +30,8 @@ function runPage({ path = '/channels/@me', user = { id: '42', username: 'tester'
     guarded: { exports: { __proxyGuard: true, get, getCurrentUser() {}, getUser() {} } },
     superagent: { exports: { ...api, get: () => assert.fail('wrong client'), Request() {}, agent() {} } },
     users: { exports: { A: users } },
-    api: { exports: { Bo: api } }
+    api: { exports: { Bo: api } },
+    channels: { exports: { A: { getSortedPrivateChannels: () => channels } } }
   };
   const window = {
     nonquestBridge: { postMessage: (value) => messages.push(JSON.parse(value)) },
@@ -51,9 +52,12 @@ test('built assets match the source', () => {
 
 test('normalizes a quest', () => {
   assert.deepEqual(normalizeQuest(raw()), {
-    id: '123', name: 'Harbor', game: 'Harbor Kings', rewardKinds: ['orbs'], reward: '', rewardImage: '', orbs: 1200, premiumOrbs: 1440,
+    id: '123', name: 'Harbor', game: 'Harbor Kings', rewardKinds: ['orbs'], reward: '', rewardImage: '', decoration: '', orbs: 1200, premiumOrbs: 1440,
     image: 'https://cdn.discordapp.com/quests/123/tile.png?format=webp&width=160&height=160',
-    task: 'WATCH_VIDEO', target: 40, progress: 10, console: false, startsAt: 0, enrolledAt: Date.parse('2026-01-01T00:00:00Z'), expiresAt: Date.parse('2099-01-01T00:00:00Z'), claimUntil: 0, claimedAt: 0,
+    cover: 'https://cdn.discordapp.com/quests/9/hero.jpg?format=webp&width=960&height=540',
+    hero: 'https://cdn.discordapp.com/quests/9/hero.jpg?format=webp&width=1320&height=370',
+    logo: 'https://cdn.discordapp.com/quests/123/logo.png?format=webp&quality=lossless&width=480', publisher: 'Harbor Inc',
+    task: 'WATCH_VIDEO', target: 40, progress: 10, startsAt: 0, enrolledAt: Date.parse('2026-01-01T00:00:00Z'), expiresAt: Date.parse('2099-01-01T00:00:00Z'), claimUntil: 0, claimedAt: 0,
     enrolled: true, completed: false, claimed: false
   });
 });
@@ -67,7 +71,7 @@ test('reads deadlines and the progress of a console', () => {
     },
     user_status: { claimed_at: '2026-02-01T00:00:00Z', progress: { PLAY_ON_DESKTOP: { value: 0 }, PLAY_ON_PLAYSTATION: { value: 300 } } }
   }));
-  assert.deepEqual([quest.task, quest.target, quest.progress, quest.console], ['PLAY_ON_DESKTOP', 900, 300, true]);
+  assert.deepEqual([quest.task, quest.target, quest.progress], ['PLAY_ON_DESKTOP', 900, 300]);
   assert.equal(quest.claimUntil, Date.parse('2099-02-01T00:00:00Z'));
   assert.equal(quest.claimedAt, Date.parse('2026-02-01T00:00:00Z'));
 });
@@ -195,7 +199,6 @@ test('sends one quest request per call and answers with one reply', async () => 
   await settle();
   assert.equal(engine.call(4, 'watch', '999', {}), false);
   assert.equal(engine.call(4, 'claim', '123', {}), false);
-  assert.equal(engine.call(4, 'beat', '123', {}), false);
   assert.equal(engine.call(5, 'toString', '123', {}) === true, false);
   assert.deepEqual(posts.map((post) => post.url), ['/quests/123/video-progress', '/quests/123/video-progress', '/quests/123/enroll']);
   assert.equal(posts[1].body.timestamp, 20);
@@ -203,6 +206,36 @@ test('sends one quest request per call and answers with one reply', async () => 
   assert.deepEqual(replies.map(({ request, value, completed, captcha, retryAfter }) => [request, value, completed, captcha, retryAfter]), [
     [1, 15, false, false, 0], [2, 0, true, false, 0], [3, 0, false, true, 3]
   ]);
+});
+
+test('a heartbeat names the game or a channel, whichever the task needs', async () => {
+  const posts = [];
+  const task = (id, name) => raw({ id, config: { ...raw().config, application: { id: '555' }, task_config_v2: { tasks: { [name]: { target: 900 } } } }, user_status: {} });
+  const quests = [task('1', 'PLAY_ON_DESKTOP'), task('2', 'PLAY_ACTIVITY'), task('3', 'STREAM_ON_DESKTOP')];
+  const options = {
+    get: async () => ({ body: { quests } }),
+    post: async (request) => { posts.push(request); return { status: 200, body: { progress: { PLAY_ACTIVITY: { value: 20 } } } }; }
+  };
+  const { messages, engine } = runPage({ ...options, channels: [{ id: '777' }] });
+  await settle();
+  await settle();
+  for (const [number, id] of ['1', '2', '3'].entries()) assert.equal(engine.call(number, 'beat', id, { terminal: number === 2 }), true);
+  await settle();
+  assert.deepEqual(JSON.parse(JSON.stringify(posts)), [
+    { url: '/quests/1/heartbeat', body: { stream_key: posts[0].body.stream_key, application_id: '555', terminal: false } },
+    { url: '/quests/2/heartbeat', body: { stream_key: 'call:777:42', application_id: '555', terminal: false } },
+    { url: '/quests/3/heartbeat', body: { stream_key: posts[2].body.stream_key, application_id: '555', terminal: true } }
+  ]);
+  assert.match(posts[0].body.stream_key, /^call:\d{4,5}:42$/);
+  assert.match(posts[2].body.stream_key, /^call:\d{4,5}:42$/);
+  assert.equal(messages.filter((message) => message.type === 'reply')[1].value, 20);
+
+  const alone = runPage(options);
+  await settle();
+  await settle();
+  assert.equal(alone.engine.call(9, 'beat', '2', { terminal: false }), true);
+  assert.equal(alone.messages.at(-1).status, 404);
+  assert.equal(posts.length, 3);
 });
 
 test('the page script marks Discord\'s buttons but never presses them', () => {
@@ -216,8 +249,8 @@ test('sends the picture and decoration Discord shows for the account', async () 
     return messages[0];
   };
   const own = await session({ avatar: 'a_1f', avatarDecorationData: { asset: 'a_2c' } });
-  assert.equal(own.avatar, 'https://cdn.discordapp.com/avatars/175928847299117063/a_1f.webp?size=160');
-  assert.equal(own.decoration, 'https://cdn.discordapp.com/avatar-decoration-presets/a_2c.webp?size=160&animated=true');
+  assert.equal(own.avatar, 'https://cdn.discordapp.com/avatars/175928847299117063/a_1f.webp?size=256');
+  assert.equal(own.decoration, 'https://cdn.discordapp.com/avatar-decoration-presets/a_2c.webp?size=320&animated=true');
   const plain = await session({ avatar: null, avatarDecorationData: null });
   assert.equal(plain.avatar, `https://cdn.discordapp.com/embed/avatars/${41944705796n % 6n}.png`);
   assert.equal(plain.decoration, '');

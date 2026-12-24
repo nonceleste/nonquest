@@ -35,6 +35,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.nonquest.app.R
 import com.nonquest.app.i18n.tr
+import com.nonquest.app.ui.common.barSpace
 
 enum class MorePage(val route: String) {
     APPEARANCE("more/appearance"), QUESTS("more/quests"), PRIVACY("more/privacy"), PC("more/pc"), HELP("more/help"), ABOUT("more/about")
@@ -53,13 +54,13 @@ fun MoreScreen(onNavigate: (MorePage) -> Unit) {
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         CategoryRow(Icons.Outlined.Palette, tr("Appearance"), tr("Dark mode, system theme, and language")) { onNavigate(MorePage.APPEARANCE) }
-        CategoryRow(Icons.Outlined.SportsEsports, tr("Quests"), tr("Where rewards are claimed")) { onNavigate(MorePage.QUESTS) }
+        CategoryRow(Icons.Outlined.SportsEsports, tr("Quests"), tr("Claims and running with the screen off")) { onNavigate(MorePage.QUESTS) }
         CategoryRow(Icons.Outlined.Security, tr("Privacy & Account"), tr("Account risk, stored data, and sign out")) { onNavigate(MorePage.PRIVACY) }
         HorizontalDivider(Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant)
         CategoryRow(Icons.Outlined.DesktopWindows, tr("Play on PC"), tr("How to finish game quests on a computer")) { onNavigate(MorePage.PC) }
         CategoryRow(Icons.AutoMirrored.Outlined.HelpOutline, tr("Help & Guide"), tr("Sign in, quests, and common problems")) { onNavigate(MorePage.HELP) }
         CategoryRow(Icons.Outlined.Info, tr("About"), tr("Version, license, and credits")) { onNavigate(MorePage.ABOUT) }
-        Spacer(Modifier.height(32.dp))
+        Spacer(Modifier.height(barSpace()))
     }
 }
 

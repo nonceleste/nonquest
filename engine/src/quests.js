@@ -2,7 +2,10 @@ const TASKS = [
   'WATCH_VIDEO', 'WATCH_VIDEO_ON_MOBILE', 'PLAY_ON_DESKTOP', 'PLAY_ACTIVITY', 'STREAM_ON_DESKTOP',
   'PLAY_ON_XBOX', 'PLAY_ON_PLAYSTATION', 'ACHIEVEMENT_IN_GAME', 'ACHIEVEMENT_IN_ACTIVITY'
 ];
-const IMAGE_KEYS = ['game_tile_dark', 'game_tile', 'game_tile_light', 'quest_bar_hero', 'hero'];
+const TILE_KEYS = ['game_tile_dark', 'game_tile', 'game_tile_light', 'quest_bar_hero', 'hero'];
+const COVER_KEYS = ['quest_bar_hero', 'hero'];
+const HERO_KEYS = ['hero', 'quest_bar_hero'];
+const LOGO_KEYS = ['logotype_dark', 'logotype', 'logotype_light'];
 
 function text(value, max = 120) {
   return typeof value === 'string' ? value.slice(0, max) : '';
@@ -13,11 +16,11 @@ function positive(value) {
   return Number.isFinite(number) && number > 0 ? number : 0;
 }
 
-function imageUrl(id, assets = {}) {
-  const file = IMAGE_KEYS.map((key) => assets[key]).find((name) => typeof name === 'string' && /\.(png|jpe?g|webp)$/i.test(name));
+function imageUrl(id, assets = {}, keys, size) {
+  const file = keys.map((key) => assets[key]).find((name) => typeof name === 'string' && /\.(png|jpe?g|webp)$/i.test(name));
   if (!file) return '';
   const path = /^(quests|assets)\//.test(file) ? file : `quests/${id}/${file}`;
-  return `https://cdn.discordapp.com/${path}?format=webp&width=160&height=160`;
+  return `https://cdn.discordapp.com/${path}?format=webp&${size}`;
 }
 
 function orbCount(reward) {
@@ -29,7 +32,9 @@ function readReward(rewards) {
   const list = Array.isArray(rewards) ? rewards.filter((reward) => reward && typeof reward === 'object') : [];
   const orb = list.find((reward) => reward.type === 4 || orbCount(reward));
   const other = list.find((reward) => reward !== orb);
-  const image = typeof other?.asset === 'string' && /^[\w/.-]+\.(png|jpe?g|webp)$/i.test(other.asset) ? other.asset : '';
+  // Decorations come as a video, and Discord's picture server turns its first frame into a picture.
+  const image = typeof other?.asset === 'string' && /^[\w/.-]+\.(png|jpe?g|webp|mp4|webm)$/i.test(other.asset) ? other.asset : '';
+  const decoration = other?.type === 3 && /^\d{1,24}$/.test(String(other.sku_id)) ? String(other.sku_id) : '';
   const kinds = list.map((reward) => {
     if (reward.type === 4 || orbCount(reward)) return 'orbs';
     if (reward.profile_effect || reward.profile_effect_id) return 'effect';
@@ -38,7 +43,8 @@ function readReward(rewards) {
   return {
     rewardKinds: [...new Set(kinds)],
     reward: text(other?.messages?.name) || (orb ? '' : 'Reward'),
-    rewardImage: image && `https://cdn.discordapp.com/${image}?format=webp&width=64&height=64`,
+    rewardImage: image && `https://cdn.discordapp.com/${image}?format=webp&width=240&height=240`,
+    decoration: decoration && `https://cdn.discordapp.com/media/v1/collectibles-shop/${decoration}/static`,
     orbs: orbCount(orb),
     premiumOrbs: positive(orb?.premium_orb_quantity)
   };
@@ -79,11 +85,14 @@ function normalizeQuest(raw) {
     name: text(config.messages?.quest_name) || text(config.application?.name) || 'Quest',
     game: text(config.messages?.game_title) || text(config.application?.name),
     ...readReward(config.rewards_config?.rewards),
-    image: imageUrl(id, config.assets),
+    image: imageUrl(id, config.assets, TILE_KEYS, 'width=160&height=160'),
+    cover: imageUrl(id, config.assets, COVER_KEYS, 'width=960&height=540'),
+    hero: imageUrl(id, config.assets, HERO_KEYS, 'width=1320&height=370'),
+    logo: imageUrl(id, config.assets, LOGO_KEYS, 'quality=lossless&width=480'),
+    publisher: text(config.messages?.game_publisher, 60),
     task,
     target: positive(tasks[task]?.target),
     progress: bestProgress(tasks, task, status.progress),
-    console: /^PLAY_ON_/.test(task) && ['PLAY_ON_XBOX', 'PLAY_ON_PLAYSTATION'].some((name) => tasks[name]),
     startsAt: Date.parse(config.starts_at) || 0,
     enrolledAt: Date.parse(status.enrolled_at) || 0,
     expiresAt: Date.parse(config.expires_at) || 0,

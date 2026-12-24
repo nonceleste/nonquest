@@ -3,6 +3,7 @@ package com.nonquest.app
 import com.nonquest.app.discord.PageMessage.Reply
 import com.nonquest.app.discord.SessionPhase
 import com.nonquest.app.discord.SessionState
+import com.nonquest.app.queue.QueueItem
 import com.nonquest.app.queue.ItemStatus
 import com.nonquest.app.queue.QuestApi
 import com.nonquest.app.queue.QuestQueue
@@ -46,11 +47,25 @@ class QuestQueueTest {
             return Reply(0, 200, value = timestamp.toDouble(), completed = done)
         }
 
+        var beatReply: (Int) -> Reply? = { null }
+        private var beats = 0
+
+        override suspend fun beat(id: String, terminal: Boolean): Reply {
+            calls += "beat $id $terminal @${scope.currentTime / 1000}"
+            val value = 20.0 * beats++
+            beatReply(beats)?.let { return it }
+            val done = value >= state.value.quests.first { it.id == id }.target
+            change(id) { it.copy(progress = value, completed = done) }
+            return Reply(0, 200, value = value, completed = done)
+        }
+
         var onReload: () -> Unit = {}
         override suspend fun reload() = onReload()
     }
 
     private fun watch(id: String, enrolled: Boolean = true) = Quest(id, id, task = "WATCH_VIDEO", target = 12.0, enrolled = enrolled)
+
+    private fun play(id: String) = Quest(id, id, task = "PLAY_ON_DESKTOP", target = 40.0, enrolled = true)
 
     private fun TestScope.queue(api: FakeDiscord) = QuestQueue(api, this, { currentTime }, {}).also { queue ->
         queue.enrollLimit = { until -> api.state.update { it.copy(enrollBlockedUntil = until) } }
@@ -83,6 +98,10 @@ class QuestQueueTest {
         assertEquals(ItemStatus.WAITING, items["new"])
         assertEquals(QueuePhase.PAUSED, queue.state.value.phase)
         assertTrue(queue.state.value.notice!!.contains("limits"))
+        assertEquals(api.state.value.enrollBlockedUntil, queue.state.value.resumeAt)
+        assertTrue(queue.state.value.resumeAt > 0)
+        queue.resume()
+        assertEquals(0, queue.state.value.resumeAt)
     }
 
     @Test
@@ -174,6 +193,28 @@ class QuestQueueTest {
     }
 
     @Test
+    fun aQueueThatWaitsForTheLimitForgetsItAfterASignOutOrTheLastSkip() = runTest {
+        fun limited(): QuestQueue {
+            val api = FakeDiscord(this, listOf(watch("new", enrolled = false)))
+            api.enrollReply = Reply(0, 429, retryAfter = 5000)
+            return queue(api).also { it.start(listOf("new")) }
+        }
+        val signedOut = limited()
+        val skipped = limited()
+        val left = limited()
+        advanceUntilIdle()
+        assertTrue(listOf(signedOut, skipped, left).all { it.state.value.resumeAt > 0 })
+        signedOut.pause(QuestQueue.SIGN_IN_NOTICE)
+        assertEquals(0, signedOut.state.value.resumeAt)
+        assertEquals(QuestQueue.SIGN_IN_NOTICE, signedOut.state.value.notice)
+        assertEquals(1, signedOut.state.value.waiting.size)
+        skipped.skip()
+        assertEquals(0, skipped.state.value.resumeAt)
+        left.pause()
+        assertTrue(left.state.value.resumeAt > 0)
+    }
+
+    @Test
     fun signingOutPausesInsteadOfBlamingTheConnection() = runTest {
         val api = FakeDiscord(this, emptyList())
         api.state.value = SessionState(SessionPhase.SIGNED_OUT)
@@ -202,7 +243,7 @@ class QuestQueueTest {
 
     @Test
     fun skippingMovesOnAndUnsupportedQuestsNeverStart() = runTest {
-        val api = FakeDiscord(this, listOf(watch("a").copy(target = 40.0), watch("b").copy(target = 50.0), Quest("x", "x", task = "PLAY_ON_DESKTOP", target = 9.0)))
+        val api = FakeDiscord(this, listOf(watch("a").copy(target = 40.0), watch("b").copy(target = 50.0), Quest("x", "x", task = "ACHIEVEMENT_IN_GAME", target = 9.0)))
         val queue = queue(api)
         queue.start(listOf("x"))
         assertEquals(QueuePhase.IDLE, queue.state.value.phase)
@@ -212,6 +253,74 @@ class QuestQueueTest {
         advanceUntilIdle()
         assertEquals(listOf("b"), queue.state.value.items.map { it.id })
         assertNull(queue.state.value.notice)
+    }
+
+    @Test
+    fun playQuestsBeatInRealTimeUntilDiscordSaysDone() = runTest {
+        val api = FakeDiscord(this, listOf(play("p")))
+        val queue = queue(api)
+        queue.start(listOf("p"))
+        advanceUntilIdle()
+        assertEquals(listOf("beat p false @0", "beat p false @20", "beat p false @40"), api.calls)
+        assertEquals(ItemStatus.DONE, queue.state.value.items.single().status)
+    }
+
+    @Test
+    fun aRefusedHeartbeatFailsOnlyThatQuestAndIsNotRepeated() = runTest {
+        val api = FakeDiscord(this, listOf(play("p"), watch("w")))
+        api.beatReply = { Reply(0, 403) }
+        val queue = queue(api)
+        queue.start(listOf("p", "w"))
+        advanceUntilIdle()
+        assertEquals(1, api.calls.count { it.startsWith("beat") })
+        assertEquals(1, queue.state.value.failed)
+        assertEquals(1, queue.state.value.done)
+        assertNull(queue.state.value.notice)
+    }
+
+    @Test
+    fun aHeartbeatThatSignsOutHoldsTheQueue() = runTest {
+        val api = FakeDiscord(this, listOf(play("p"), play("q")))
+        api.beatReply = { Reply(0, 401) }
+        val queue = queue(api)
+        queue.start(listOf("p", "q"))
+        advanceUntilIdle()
+        assertEquals(1, api.calls.count { it.startsWith("beat") })
+        assertEquals(QueuePhase.PAUSED, queue.state.value.phase)
+        assertEquals(QuestQueue.SIGN_IN_NOTICE, queue.state.value.notice)
+        assertEquals(1, queue.state.value.failed)
+    }
+
+    @Test
+    fun aWaitingQuestCanLeaveTheQueueWhileAnotherRuns() = runTest {
+        val api = FakeDiscord(this, listOf(watch("a"), watch("b")))
+        val queue = queue(api)
+        queue.start(listOf("a", "b"))
+        testScheduler.runCurrent()
+        val waiting = queue.state.value.waiting.single().id
+        queue.remove(waiting)
+        advanceUntilIdle()
+        assertEquals(1, queue.state.value.done)
+        assertEquals(false, queue.state.value.items.any { it.id == waiting })
+    }
+
+    @Test
+    fun aPausedQueueNamesTheQuestItGoesOnWith() {
+        val state = QueueState(listOf(QueueItem("long"), QueueItem("new"), QueueItem("short"), QueueItem("done")), QueuePhase.PAUSED)
+        val quests = listOf(watch("long").copy(target = 900.0), watch("new", enrolled = false), watch("short"), watch("done").copy(completed = true))
+        assertEquals(listOf("short", "long", "new"), state.inOrder(quests).map { it.id })
+        assertEquals("short", state.next(quests, enrollBlocked = true)?.id)
+    }
+
+    @Test
+    fun aHeartbeatThatNeverCountsGivesUp() = runTest {
+        val api = FakeDiscord(this, listOf(play("p")))
+        api.beatReply = { Reply(0, 200) }
+        val queue = queue(api)
+        queue.start(listOf("p"))
+        advanceUntilIdle()
+        assertEquals(9, api.calls.size)
+        assertEquals(ItemStatus.FAILED, queue.state.value.items.single().status)
     }
 
     @Test

@@ -1,8 +1,6 @@
 package com.nonquest.app.queue
 
 import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
@@ -11,15 +9,17 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
-import androidx.core.app.NotificationCompat
+import android.os.SystemClock
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
-import com.nonquest.app.MainActivity
 import com.nonquest.app.NonquestApp
 import com.nonquest.app.R
 import com.nonquest.app.i18n.tr
-import com.nonquest.app.quests.durationLabel
-import com.nonquest.app.quests.title
+import com.nonquest.app.notice.Channel
+import com.nonquest.app.notice.Destination
+import com.nonquest.app.notice.Notices
+import com.nonquest.app.quests.finishedLabel
+import com.nonquest.app.quests.subtitle
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.combine
@@ -37,15 +37,13 @@ class QueueService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        val manager = getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(NotificationChannel(PROGRESS, tr("Queue progress"), NotificationManager.IMPORTANCE_LOW))
-        manager.createNotificationChannel(NotificationChannel(DONE, tr("Queue finished"), NotificationManager.IMPORTANCE_DEFAULT))
+        app.notices.createChannels()
         // Stopping before this call crashes the app, and a queue can end before onStartCommand runs.
         showForeground()
-        manager.cancel(DONE_ID)
+        app.notices.cancel(Notices.QUEUE_ID)
         scope.launch {
             combine(app.queue.state, app.session.state) { queue, _ -> queue }.collect { queue ->
-                if (queue.phase == QueuePhase.RUNNING) manager.notify(PROGRESS_ID, progress(queue)) else finish(queue, manager)
+                if (queue.phase == QueuePhase.RUNNING) app.notices.show(Notices.PROGRESS_ID, progress(queue)) else finish(queue)
             }
         }
     }
@@ -54,7 +52,6 @@ class QueueService : Service() {
         showForeground()
         when (intent?.action) {
             ACTION_PAUSE -> app.queue.pause()
-            ACTION_STOP -> app.queue.stop()
             else -> wakeLock.acquire(MAX_AWAKE_MS)
         }
         return START_NOT_STICKY
@@ -62,7 +59,7 @@ class QueueService : Service() {
 
     private fun showForeground() {
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0
-        ServiceCompat.startForeground(this, PROGRESS_ID, progress(app.queue.state.value), type)
+        ServiceCompat.startForeground(this, Notices.PROGRESS_ID, progress(app.queue.state.value), type)
     }
 
     // Android 15 ends this kind of service after six hours a day.
@@ -77,20 +74,19 @@ class QueueService : Service() {
         super.onDestroy()
     }
 
-    private fun finish(queue: QueueState, manager: NotificationManager) {
+    private fun finish(queue: QueueState) {
         val notice = queue.notice
         when {
-            queue.phase == QueuePhase.PAUSED && notice != null -> manager.notify(DONE_ID, news(tr("The queue is paused"), tr(notice)))
-            queue.phase == QueuePhase.IDLE && queue.done + queue.failed > 0 -> manager.notify(
-                DONE_ID,
-                news(
-                    if (queue.done > 0) tr("%s quests finished", queue.done) else tr("%s did not finish", queue.failed),
-                    when {
-                        queue.done == 0 -> tr("Open nonquest to see why")
-                        queue.failed > 0 -> tr("%s did not finish. Open nonquest to see why.", queue.failed)
-                        else -> tr("Open nonquest to claim your rewards")
-                    }
-                )
+            queue.phase == QueuePhase.PAUSED && notice != null -> app.notices.news(Notices.QUEUE_ID, Channel.QUEUE, Destination.QUEUE, tr("The queue is paused"), tr(notice))
+            queue.phase == QueuePhase.IDLE && queue.done + queue.failed > 0 -> app.notices.news(
+                Notices.REWARDS_ID, Channel.QUEUE, Destination.REWARDS,
+                if (queue.done > 0) finishedLabel(queue.done) else tr("%s did not finish", queue.failed),
+                when {
+                    queue.done == 0 -> tr("Tap to see why")
+                    queue.failed > 0 -> tr("%s did not finish. Tap to see why.", queue.failed)
+                    else -> tr("Tap to claim your rewards")
+                },
+                if (queue.done > 0) R.color.notif_done else R.color.notif_failed
             )
         }
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
@@ -98,36 +94,36 @@ class QueueService : Service() {
         scope.cancel()
     }
 
-    private fun news(title: String, text: String): Notification =
-        base(DONE).setContentTitle(title).setContentText(text).setStyle(NotificationCompat.BigTextStyle().bigText(text)).setAutoCancel(true).build()
-
     private fun progress(queue: QueueState): Notification {
-        val quests = app.session.state.value.quests
         val item = queue.running
-        val quest = quests.find { it.id == item?.id }
-        val builder = base(PROGRESS).setOngoing(true).setOnlyAlertOnce(true)
-            .setContentTitle(quest?.title() ?: tr("Starting the queue"))
-            .setContentText(tr("About %s left", durationLabel(queue.secondsLeft(quests))))
-            .addAction(0, tr("Pause"), action(ACTION_PAUSE)).addAction(0, tr("Stop"), action(ACTION_STOP))
-        if (quest != null && item != null) builder.setProgress(100, (maxOf(item.value, quest.progress) / quest.target * 100).toInt().coerceIn(0, 100), false)
-        return builder.build()
+        val quest = app.session.state.value.quests.find { it.id == item?.id }
+        val builder = app.notices.builder(Channel.PROGRESS, Destination.QUEUE).setOngoing(true).setSilent(true).setOnlyAlertOnce(true).setShowWhen(false)
+            .addAction(0, tr("Pause"), action(ACTION_PAUSE))
+        if (quest == null || item == null) return app.notices.card(builder, tr("Starting the queue"), "nonquest", R.color.notif_timer_calm)
+        val value = maxOf(item.value, quest.progress)
+        val left = quest.target - value
+        val percent = tr("%s% complete", (value / quest.target * 100).toInt().coerceIn(0, 100))
+        return app.notices.card(builder, tr("Almost done"), percent, R.color.notif_timer_calm, quest.subtitle(), if (left > 0) clock.endOf(quest.id, value, left) else null)
     }
 
-    private fun base(channel: String) = NotificationCompat.Builder(this, channel)
-        .setSmallIcon(R.drawable.nonquest_mark_mono)
-        .setColor(getColor(R.color.brand))
-        .setContentIntent(PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
+    /** Discord counts in steps, so the clock is set only when a step arrives and runs by itself in between. */
+    private val clock = object {
+        private var step: Pair<String, Double>? = null
+        private var end = 0L
+        fun endOf(id: String, value: Double, left: Double): Long {
+            if (step != id to value) {
+                step = id to value
+                end = SystemClock.elapsedRealtime() + (left * 1000).toLong()
+            }
+            return end
+        }
+    }
 
     private fun action(name: String): PendingIntent =
         PendingIntent.getForegroundService(this, name.hashCode(), Intent(this, QueueService::class.java).setAction(name), PendingIntent.FLAG_IMMUTABLE)
 
     companion object {
-        private const val PROGRESS = "queue"
-        private const val DONE = "queue_done"
-        private const val PROGRESS_ID = 1
-        private const val DONE_ID = 2
         private const val ACTION_PAUSE = "pause"
-        private const val ACTION_STOP = "stop"
         private const val MAX_AWAKE_MS = 6 * 60 * 60 * 1000L
 
         fun start(context: Context) {

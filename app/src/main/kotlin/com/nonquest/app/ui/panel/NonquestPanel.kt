@@ -1,15 +1,18 @@
 package com.nonquest.app.ui.panel
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -30,14 +33,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.nonquest.app.i18n.tr
+import com.nonquest.app.quests.entries
 import com.nonquest.app.queue.QueuePhase
+import com.nonquest.app.ui.common.BackToTop
 import com.nonquest.app.ui.common.OrbBalance
 import com.nonquest.app.ui.intro.NonquestWordmark
 import com.nonquest.app.ui.quests.DiscordLimits
 import com.nonquest.app.ui.quests.QuestToolbar
 import com.nonquest.app.ui.quests.QuestView
 import com.nonquest.app.ui.quests.StartBar
-import com.nonquest.app.ui.quests.questSections
+import com.nonquest.app.ui.quests.questEntries
 import com.nonquest.app.ui.quests.rememberOpenSections
 import com.nonquest.app.ui.quests.rememberVisibleQuests
 import com.nonquest.app.ui.queue.ProgressContent
@@ -50,7 +55,7 @@ fun NonquestPanel(view: QuestView, onRefresh: () -> Unit, onDismiss: () -> Unit)
     var tab by rememberSaveable { mutableStateOf(if (view.queue.isOpen) PanelTab.PROGRESS else PanelTab.QUESTS) }
     val state = view.state
     val quests = rememberVisibleQuests(state)
-    val sections = rememberOpenSections()
+    var sections by rememberOpenSections()
     LaunchedEffect(view.queue.phase) { if (view.queue.phase == QueuePhase.RUNNING) tab = PanelTab.PROGRESS }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -67,22 +72,26 @@ fun NonquestPanel(view: QuestView, onRefresh: () -> Unit, onDismiss: () -> Unit)
             Tabs(tab, onSelect = { tab = it })
             when (tab) {
                 PanelTab.QUESTS -> {
-                    LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 32.dp)) {
-                        item(key = "tools") { QuestToolbar(view, onRefresh = onRefresh) }
-                        item(key = "limits") { DiscordLimits(state, Modifier.padding(top = 12.dp)) }
-                        if (quests.none(view.filter::accepts)) {
-                            item(key = "empty") {
-                                EmptyText(
-                                    when {
-                                        quests.isNotEmpty() -> tr("No quest fits this filter.")
-                                        state.problem != null -> tr(state.problem)
-                                        state.syncedAt == null -> tr("Loading the quests of this account")
-                                        else -> tr("Discord has no quests for this account right now.")
-                                    }
-                                )
+                    val list = rememberLazyListState()
+                    Box(Modifier.weight(1f)) {
+                        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 32.dp)) {
+                            item(key = "tools") { QuestToolbar(view, onRefresh = onRefresh) }
+                            item(key = "limits") { DiscordLimits(state, Modifier.padding(top = 12.dp)) }
+                            if (quests.none(view.filter::accepts)) {
+                                item(key = "empty") {
+                                    EmptyText(
+                                        when {
+                                            quests.isNotEmpty() -> tr("No quest fits this filter.")
+                                            state.problem != null -> tr(state.problem)
+                                            state.syncedAt == null -> tr("Loading the quests of this account")
+                                            else -> tr("Discord has no quests for this account right now.")
+                                        }
+                                    )
+                                }
                             }
+                            questEntries(view, quests.entries(view.filter, view.sort, sections), "panel", sections) { sections = it }
                         }
-                        questSections(view, quests, "panel", sections)
+                        BackToTop(list, Modifier.align(Alignment.BottomEnd).padding(16.dp))
                     }
                     StartBar(view, Modifier.navigationBarsPadding().padding(12.dp))
                 }

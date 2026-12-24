@@ -10,7 +10,10 @@
   'WATCH_VIDEO', 'WATCH_VIDEO_ON_MOBILE', 'PLAY_ON_DESKTOP', 'PLAY_ACTIVITY', 'STREAM_ON_DESKTOP',
   'PLAY_ON_XBOX', 'PLAY_ON_PLAYSTATION', 'ACHIEVEMENT_IN_GAME', 'ACHIEVEMENT_IN_ACTIVITY'
 ];
-const IMAGE_KEYS = ['game_tile_dark', 'game_tile', 'game_tile_light', 'quest_bar_hero', 'hero'];
+const TILE_KEYS = ['game_tile_dark', 'game_tile', 'game_tile_light', 'quest_bar_hero', 'hero'];
+const COVER_KEYS = ['quest_bar_hero', 'hero'];
+const HERO_KEYS = ['hero', 'quest_bar_hero'];
+const LOGO_KEYS = ['logotype_dark', 'logotype', 'logotype_light'];
 
 function text(value, max = 120) {
   return typeof value === 'string' ? value.slice(0, max) : '';
@@ -21,11 +24,11 @@ function positive(value) {
   return Number.isFinite(number) && number > 0 ? number : 0;
 }
 
-function imageUrl(id, assets = {}) {
-  const file = IMAGE_KEYS.map((key) => assets[key]).find((name) => typeof name === 'string' && /\.(png|jpe?g|webp)$/i.test(name));
+function imageUrl(id, assets = {}, keys, size) {
+  const file = keys.map((key) => assets[key]).find((name) => typeof name === 'string' && /\.(png|jpe?g|webp)$/i.test(name));
   if (!file) return '';
   const path = /^(quests|assets)\//.test(file) ? file : `quests/${id}/${file}`;
-  return `https://cdn.discordapp.com/${path}?format=webp&width=160&height=160`;
+  return `https://cdn.discordapp.com/${path}?format=webp&${size}`;
 }
 
 function orbCount(reward) {
@@ -37,7 +40,9 @@ function readReward(rewards) {
   const list = Array.isArray(rewards) ? rewards.filter((reward) => reward && typeof reward === 'object') : [];
   const orb = list.find((reward) => reward.type === 4 || orbCount(reward));
   const other = list.find((reward) => reward !== orb);
-  const image = typeof other?.asset === 'string' && /^[\w/.-]+\.(png|jpe?g|webp)$/i.test(other.asset) ? other.asset : '';
+  // Decorations come as a video, and Discord's picture server turns its first frame into a picture.
+  const image = typeof other?.asset === 'string' && /^[\w/.-]+\.(png|jpe?g|webp|mp4|webm)$/i.test(other.asset) ? other.asset : '';
+  const decoration = other?.type === 3 && /^\d{1,24}$/.test(String(other.sku_id)) ? String(other.sku_id) : '';
   const kinds = list.map((reward) => {
     if (reward.type === 4 || orbCount(reward)) return 'orbs';
     if (reward.profile_effect || reward.profile_effect_id) return 'effect';
@@ -46,7 +51,8 @@ function readReward(rewards) {
   return {
     rewardKinds: [...new Set(kinds)],
     reward: text(other?.messages?.name) || (orb ? '' : 'Reward'),
-    rewardImage: image && `https://cdn.discordapp.com/${image}?format=webp&width=64&height=64`,
+    rewardImage: image && `https://cdn.discordapp.com/${image}?format=webp&width=240&height=240`,
+    decoration: decoration && `https://cdn.discordapp.com/media/v1/collectibles-shop/${decoration}/static`,
     orbs: orbCount(orb),
     premiumOrbs: positive(orb?.premium_orb_quantity)
   };
@@ -87,11 +93,14 @@ function normalizeQuest(raw) {
     name: text(config.messages?.quest_name) || text(config.application?.name) || 'Quest',
     game: text(config.messages?.game_title) || text(config.application?.name),
     ...readReward(config.rewards_config?.rewards),
-    image: imageUrl(id, config.assets),
+    image: imageUrl(id, config.assets, TILE_KEYS, 'width=160&height=160'),
+    cover: imageUrl(id, config.assets, COVER_KEYS, 'width=960&height=540'),
+    hero: imageUrl(id, config.assets, HERO_KEYS, 'width=1320&height=370'),
+    logo: imageUrl(id, config.assets, LOGO_KEYS, 'quality=lossless&width=480'),
+    publisher: text(config.messages?.game_publisher, 60),
     task,
     target: positive(tasks[task]?.target),
     progress: bestProgress(tasks, task, status.progress),
-    console: /^PLAY_ON_/.test(task) && ['PLAY_ON_XBOX', 'PLAY_ON_PLAYSTATION'].some((name) => tasks[name]),
     startsAt: Date.parse(config.starts_at) || 0,
     enrolledAt: Date.parse(status.enrolled_at) || 0,
     expiresAt: Date.parse(config.expires_at) || 0,
@@ -119,6 +128,7 @@ function normalizeQuests(body) {
   let syncAgain = false;
   let polling = true;
   const rawQuests = new Map();
+  const processes = new Map();
 
   const send = (message) => bridge.postMessage(JSON.stringify(message));
   const signedOutPage = () => /^\/(login|register|reset|verify)/.test(location.pathname);
@@ -143,6 +153,31 @@ function normalizeQuests(body) {
     chunk.push([[Symbol()], {}, (loader) => { loaders.push(loader); }]);
     chunk.pop();
     return loaders.map((loader) => Object.values(loader?.c || {}));
+  }
+
+  // Any channel of the account names the stream of an activity. Voice channels of a server come first.
+  function activityCall() {
+    for (const modules of loadedModules()) {
+      for (const module of modules) {
+        try {
+          for (const value of moduleValues(module)) {
+            const guild = Object.values(value.getAllGuilds?.() || {}).find((entry) => entry?.VOCAL?.[0]?.channel);
+            const id = guild ? guild.VOCAL[0].channel.id : value.getSortedPrivateChannels?.()[0]?.id;
+            if (/^\d+$/.test(id)) return guild ? `guild:${guild.id}:${id}` : `call:${id}`;
+          }
+        } catch {}
+      }
+    }
+    return '';
+  }
+
+  const gameProcess = (id) => processes.get(id) ?? processes.set(id, 1000 + Math.floor(Math.random() * 30000)).get(id);
+
+  function heartbeatTarget(id, quest) {
+    const tasks = Object.values((quest.config.task_config_v2 || quest.config.task_config)?.tasks || {});
+    const application = String(tasks.find((task) => task?.applications?.[0]?.id)?.applications[0].id || quest.config.application?.id || '');
+    const call = /^(PLAY|STREAM)_ON_/.test(mainTask(quest.config)) ? `call:${gameProcess(id)}` : activityCall();
+    return application && call && { stream_key: `${call}:${discord.users.getCurrentUser().id}`, application_id: application };
   }
 
   function findIn(modules) {
@@ -182,6 +217,20 @@ function normalizeQuests(body) {
     }
   }
 
+  // An account without a picture there has a plain color, the way Discord shows it.
+  async function readBanner(id) {
+    try {
+      const { body } = await answerInTime(discord.api.get({ url: '/users/@me' }));
+      const hash = /^\w+$/.test(body?.banner || '') ? body.banner : '';
+      return {
+        banner: hash && `${CDN}/banners/${id}/${hash}.webp?size=1024${hash.startsWith('a_') ? '&animated=true' : ''}`,
+        bannerColor: /^#[0-9a-f]{6}$/i.test(body?.banner_color || '') ? body.banner_color : ''
+      };
+    } catch {
+      return {};
+    }
+  }
+
   async function sync() {
     if (syncing) syncAgain = true;
     if (syncing || !discord) return;
@@ -197,7 +246,7 @@ function normalizeQuests(body) {
     }
     syncing = true;
     try {
-      send({ type: 'session', state: 'signed_in', userId: String(user.id), userName: String(user.globalName || user.username || '').slice(0, 80), avatar: avatarOf(user), decoration: decorationOf(user), nitro: Number(user.premiumType) >= 2 });
+      send({ type: 'session', state: 'signed_in', userId: String(user.id), userName: String(user.globalName || user.username || '').slice(0, 80), handle: String(user.username || '').slice(0, 80), avatar: avatarOf(user), decoration: decorationOf(user), nitro: Number(user.premiumType) >= 2 });
       const response = await answerInTime(discord.api.get({ url: '/quests/@me' }));
       const quests = normalizeQuests(response?.body);
       if (!quests) {
@@ -207,10 +256,12 @@ function normalizeQuests(body) {
       const list = Array.isArray(response.body) ? response.body : response.body.quests;
       rawQuests.clear();
       list.forEach((quest) => rawQuests.set(String(quest?.id), quest));
+      const [orbs, banner] = await Promise.all([readOrbs(), readBanner(user.id)]);
       send({
         type: 'quests',
         quests,
-        orbs: await readOrbs(),
+        orbs,
+        ...banner,
         enrollBlockedUntil: Date.parse(response.body.quest_enrollment_blocked_until) || 0,
         suspendedUntil: Date.parse(response.body.quest_access_suspended_until) || 0
       });
@@ -233,12 +284,12 @@ function normalizeQuests(body) {
   function avatarOf(user) {
     const id = String(user.id);
     if (!/^\d+$/.test(id)) return '';
-    return /^\w+$/.test(user.avatar || '') ? `${CDN}/avatars/${id}/${user.avatar}.webp?size=160` : `${CDN}/embed/avatars/${(BigInt(id) >> 22n) % 6n}.png`;
+    return /^\w+$/.test(user.avatar || '') ? `${CDN}/avatars/${id}/${user.avatar}.webp?size=256` : `${CDN}/embed/avatars/${(BigInt(id) >> 22n) % 6n}.png`;
   }
 
   function decorationOf(user) {
     const asset = user.avatarDecorationData?.asset;
-    return typeof asset === 'string' && /^\w+$/.test(asset) ? `${CDN}/avatar-decoration-presets/${asset}.webp?size=160&animated=true` : '';
+    return typeof asset === 'string' && /^\w+$/.test(asset) ? `${CDN}/avatar-decoration-presets/${asset}.webp?size=320&animated=true` : '';
   }
 
   const REQUESTS = {
@@ -251,16 +302,20 @@ function normalizeQuests(body) {
         ...(mainTask(quest.config) === 'WATCH_VIDEO_ON_MOBILE' && { platform: 'mobile' }),
         ...(sealed(quest) && { traffic_metadata_sealed: sealed(quest) })
       }
-    })
+    }),
+    beat: (id, { terminal }, quest) => {
+      const target = heartbeatTarget(id, quest);
+      return target ? { path: 'heartbeat', body: { ...target, terminal: !!terminal } } : null;
+    }
   };
 
   const sealed = (quest) => quest.traffic_metadata_sealed || quest.config?.traffic_metadata_sealed || null;
 
-  function readReply(task, status, body) {
+  function readReply(config, status, body) {
     const user = body?.user_status || body || {};
     return {
       status: Number(status) || 0,
-      value: Number(user.progress?.[task]?.value) || 0,
+      value: bestProgress(questTasks(config), mainTask(config), user.progress),
       completed: !!user.completed_at,
       retryAfter: Math.ceil(Number(body?.retry_after) || 0),
       captcha: !!body?.captcha_key,
@@ -273,9 +328,13 @@ function normalizeQuests(body) {
     const quest = rawQuests.get(id);
     const make = Object.hasOwn(REQUESTS, name) && REQUESTS[name];
     if (!discord?.users.getCurrentUser() || !quest || !make) return false;
-    const task = mainTask(quest.config);
-    const { path, body } = make(id, args, quest);
-    const answer = (status, payload) => send({ type: 'reply', request, ...readReply(task, status, payload) });
+    const answer = (status, payload) => send({ type: 'reply', request, ...readReply(quest.config, status, payload) });
+    const made = make(id, args, quest);
+    if (!made) {
+      answer(404, { message: 'This quest needs a voice channel or a direct message on your account.' });
+      return true;
+    }
+    const { path, body } = made;
     discord.api.post({ url: `/quests/${id}/${path}`, body }).then(
       (response) => answer(response?.status ?? 200, response?.body),
       (error) => answer(error?.status, error?.body)

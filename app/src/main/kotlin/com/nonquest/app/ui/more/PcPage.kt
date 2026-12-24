@@ -28,7 +28,7 @@ import com.nonquest.app.ui.common.SubPageScaffold
 
 private const val DISCORD_DOWNLOAD_URL = "https://discord.com/download"
 
-/** How to finish a Play or Stream quest for real: join on the phone, play on the computer, claim on the phone. */
+/** The safer way to finish a Play or Stream quest: join on the phone, play on the computer, claim on the phone. */
 @Composable
 fun PcPage(onBack: () -> Unit) {
     SubPageScaffold(tr("Play on PC"), onBack) {
@@ -38,9 +38,9 @@ fun PcPage(onBack: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Icon(Icons.Outlined.DesktopWindows, contentDescription = null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(56.dp))
-            Text(tr("Game quests run on a computer"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+            Text(tr("Game quests also run on a computer"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
             Text(
-                tr("Discord counts play time only from its own app there. Your phone does the rest."),
+                tr("On this phone, nonquest tells Discord it is the desktop app. Discord may sign you out or restrict your account for that. Playing on your computer avoids it."),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
@@ -62,8 +62,7 @@ fun PcPage(onBack: () -> Unit) {
         AboutDivider()
         AboutHeader(tr("Good to know"))
         AboutRow(Icons.Outlined.Download, tr("Get Discord for your computer"), "discord.com/download", DISCORD_DOWNLOAD_URL)
-        AboutRow(Icons.Outlined.PhoneAndroid, tr("Why not on the phone?"), tr("Discord refuses play time that a phone reports. Pretending to be a computer can sign you out or get your account restricted, so nonquest does not do it."))
-        AboutRow(Icons.Outlined.CardGiftcard, tr("Watch quests"), tr("These still run on your phone, also with the screen off."))
+        AboutRow(Icons.Outlined.CardGiftcard, tr("Watch quests"), tr("These run on your phone without that risk."))
         Spacer(Modifier.height(16.dp))
     }
 }

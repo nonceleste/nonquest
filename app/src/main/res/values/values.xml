@@ -1,5 +1,9 @@
 <resources>
     <color name="brand">#5b63ff</color>
+    <color name="notif_accent">#5b63ff</color>
+    <color name="notif_timer_calm">#12131a</color>
+    <color name="notif_done">#16a34a</color>
+    <color name="notif_failed">#dc2626</color>
     <string name="app_name">nonquest</string>
     <style name="Theme.Nonquest" parent="android:Theme.Material.NoActionBar" />
     <style name="Theme.Nonquest.Starting" parent="Theme.SplashScreen">

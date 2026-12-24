@@ -9,19 +9,34 @@ const val MAX_NAME_CHARS = 30
 data class Account(
     val id: String,
     val name: String,
+    /** The display name on Discord, and below it the one that is unique there. */
     val userName: String = "",
+    val handle: String = "",
     val signedIn: Boolean = false,
     val lastSyncedAt: Long? = null,
     val avatar: String = "",
     val decoration: String = "",
+    val banner: String = "",
+    val bannerColor: String = "",
     /** How many quests Discord listed at the last sync. Null until it listed any, so nothing is ever guessed. */
     val readyQuests: Int? = null,
-    val openQuests: Int? = null
-)
+    val openQuests: Int? = null,
+    val orbs: Int? = null,
+    /** The earliest deadline among the rewards that wait here, and the deadline a reminder was shown for. */
+    val rewardUntil: Long? = null,
+    val remindedOf: Long? = null
+) {
+    /** The name on Discord, unless the user gave the profile a name of their own. */
+    val title: String get() = if (userName.isNotBlank() && DEFAULT_NAME.matches(name)) userName else name
+}
+
+private val DEFAULT_NAME = Regex("Profile \\d+")
 
 @Serializable
 data class Accounts(val list: List<Account>, val activeId: String, val pendingDelete: Set<String> = emptySet()) {
     val active: Account get() = list.first { it.id == activeId }
+    /** The Orbs of every account that was read. Null for a single one, whose own page shows them already. */
+    val totalOrbs: Int? get() = list.filter { it.signedIn }.mapNotNull { it.orbs }.takeIf { it.size > 1 }?.sum()
     val others: List<Account> get() = list.filter { it.id != activeId }
 
     fun isValid(): Boolean = list.any { it.id == activeId } && list.map { it.id }.toSet().size == list.size

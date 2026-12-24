@@ -9,7 +9,7 @@ import kotlinx.serialization.json.Json
 sealed interface PageMessage {
     @Serializable
     @SerialName("session")
-    data class Session(val state: String, val userId: String = "", val userName: String = "", val avatar: String = "", val decoration: String = "", val nitro: Boolean = false) : PageMessage
+    data class Session(val state: String, val userId: String = "", val userName: String = "", val handle: String = "", val avatar: String = "", val decoration: String = "", val nitro: Boolean = false) : PageMessage
 
     @Serializable
     @SerialName("quests")
@@ -17,7 +17,10 @@ sealed interface PageMessage {
         val quests: List<Quest>,
         val orbs: Int = -1,
         val enrollBlockedUntil: Long = 0,
-        val suspendedUntil: Long = 0
+        val suspendedUntil: Long = 0,
+        /** Null when Discord did not answer, so the last known one stays. */
+        val banner: String? = null,
+        val bannerColor: String = ""
     ) : PageMessage
 
     @Serializable

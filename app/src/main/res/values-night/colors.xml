@@ -1,0 +1,6 @@
+<resources>
+    <color name="notif_accent">#6f76ff</color>
+    <color name="notif_timer_calm">#f3f3f8</color>
+    <color name="notif_done">#4ade80</color>
+    <color name="notif_failed">#ef5350</color>
+</resources>

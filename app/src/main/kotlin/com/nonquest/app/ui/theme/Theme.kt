@@ -22,7 +22,7 @@ private val DarkScheme = darkColorScheme(
     background = Color.Black,
     surface = Color.Black,
     surfaceContainerLowest = Color.Black,
-    surfaceContainerLow = Color(0xFF0D0D10),
+    surfaceContainerLow = Color(0xFF131313),
     surfaceContainer = Color(0xFF1C1C21),
     surfaceContainerHigh = Color(0xFF27272E),
     surfaceContainerHighest = Color(0xFF34343C),
@@ -60,5 +60,5 @@ private val LightScheme = lightColorScheme(
 
 @Composable
 fun NonquestTheme(dark: Boolean, content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = if (dark) DarkScheme else LightScheme, content = content)
+    MaterialTheme(colorScheme = if (dark) DarkScheme else LightScheme, typography = NonquestTypography, content = content)
 }

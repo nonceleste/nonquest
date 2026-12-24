@@ -4,6 +4,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectableGroup
@@ -16,16 +18,25 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nonquest.app.AppPrefs
+import com.nonquest.app.discord.DiscordApp
 import com.nonquest.app.i18n.AppLanguage
 import com.nonquest.app.i18n.tr
+import com.nonquest.app.notice.Battery
+import com.nonquest.app.quests.ClaimPlace
 import com.nonquest.app.ui.common.ChoiceChip
 import com.nonquest.app.ui.common.SubPageScaffold
+import com.nonquest.app.ui.common.TermsList
 import com.nonquest.app.ui.theme.LocalScreenChange
 
 @Composable
@@ -57,11 +68,40 @@ fun AppearancePage(prefs: AppPrefs, onBack: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun QuestSettingsPage(prefs: AppPrefs, onBack: () -> Unit) {
-    val claimHere by prefs.claimHere.collectAsStateWithLifecycle()
+    val place by prefs.claimPlace.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val installed = remember { DiscordApp.isInstalled(context) }
+    var exempt by remember { mutableStateOf(Battery.isExempt(context)) }
     SubPageScaffold(tr("Quests"), onBack) {
-        SwitchRow(tr("Claim inside nonquest"), tr("On claims on Discord\u2019s page in nonquest. Off opens the Discord app when it is installed."), claimHere, prefs::setClaimHere)
+        ListItem(
+            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+            headlineContent = { Text(tr("Where to claim")) },
+            supportingContent = {
+                Column {
+                    Text(
+                        when {
+                            !installed -> tr("The Discord app is not installed, so claims open in nonquest.")
+                            place == null -> tr("nonquest asks at your next claim and remembers the answer.")
+                            else -> tr("Claims open there right away.")
+                        }
+                    )
+                    FlowRow(Modifier.padding(top = 10.dp).selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(null to tr("Ask me"), ClaimPlace.HERE to tr("In nonquest"), ClaimPlace.APP to tr("In the Discord app")).forEach { (choice, label) ->
+                            ChoiceChip(label, place == choice) { prefs.setClaimPlace(choice) }
+                        }
+                    }
+                }
+            }
+        )
+        LifecycleResumeEffect(Unit) {
+            exempt = Battery.isExempt(context)
+            onPauseOrDispose {}
+        }
+        if (exempt) InfoRow(tr("Run with the screen off"), tr("Allowed. Your phone lets the queue go on."))
+        else ActionRow(tr("Run with the screen off"), tr("Not allowed yet, so your phone may stop the queue. Tap to allow it.")) { Battery.ask(context) }
         InfoRow(tr("Use the same account"), tr("The Discord app can only claim for the account that is signed in there."))
     }
 }
@@ -69,9 +109,7 @@ fun QuestSettingsPage(prefs: AppPrefs, onBack: () -> Unit) {
 @Composable
 fun PrivacyPage(hasSession: Boolean, onSignOut: () -> Unit, onBack: () -> Unit) {
     SubPageScaffold(tr("Privacy & Account"), onBack) {
-        InfoRow(tr("Account risk"), tr("Discord discourages quest automation. It can warn or restrict your account."))
-        InfoRow(tr("Sign in"), tr("You sign in on Discord\u2019s own page. nonquest does not read or store your password or token."))
-        InfoRow(tr("Stored data"), tr("Each profile keeps its own Discord session on this phone, apart from the others. nonquest has no server and sends no analytics."))
+        TermsList(Modifier.padding(horizontal = 16.dp))
         if (hasSession) {
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             ActionRow(tr("Sign out"), tr("Remove the Discord login of the active profile from this phone"), onSignOut)

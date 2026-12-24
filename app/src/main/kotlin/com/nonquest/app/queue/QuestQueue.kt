@@ -4,6 +4,7 @@ import com.nonquest.app.discord.PageMessage
 import com.nonquest.app.discord.SessionPhase
 import com.nonquest.app.discord.SessionState
 import com.nonquest.app.i18n.tr
+import com.nonquest.app.quests.HEARTBEAT_TASKS
 import com.nonquest.app.quests.Quest
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -17,6 +18,7 @@ interface QuestApi {
     val state: StateFlow<SessionState>
     suspend fun enroll(id: String): PageMessage.Reply
     suspend fun watch(id: String, timestamp: Int): PageMessage.Reply
+    suspend fun beat(id: String, terminal: Boolean): PageMessage.Reply
     suspend fun reload()
 }
 
@@ -48,11 +50,13 @@ class QuestQueue(
 
     fun resume() {
         if (_state.value.phase != QueuePhase.PAUSED) return
-        set(_state.value.copy(phase = QueuePhase.RUNNING, notice = null))
+        set(_state.value.copy(phase = QueuePhase.RUNNING, notice = null, resumeAt = 0))
         launchLoop()
     }
 
     fun pause(notice: String? = null) {
+        // A queue that waits for the join limit must not go on after a sign out, maybe with another account.
+        if (notice != null && _state.value.resumeAt > 0) set(_state.value.copy(notice = notice, resumeAt = 0))
         if (_state.value.phase != QueuePhase.RUNNING) return
         job?.cancel()
         set(_state.value.restored().copy(notice = notice))
@@ -63,9 +67,15 @@ class QuestQueue(
         val wasRunning = _state.value.phase == QueuePhase.RUNNING
         job?.cancel()
         set(_state.value.copy(items = _state.value.items.filter { it.id != id }).let { left ->
-            if (left.waiting.isEmpty()) left.copy(phase = QueuePhase.IDLE) else left
+            if (left.waiting.isEmpty()) left.copy(phase = QueuePhase.IDLE, resumeAt = 0) else left
         })
         if (wasRunning && _state.value.isOpen) launchLoop()
+    }
+
+    fun remove(id: String) {
+        if (id == _state.value.running?.id) return skip()
+        val left = _state.value.copy(items = _state.value.items.filter { it.id != id })
+        set(if (left.running == null && left.waiting.isEmpty()) left.copy(phase = QueuePhase.IDLE, resumeAt = 0) else left)
     }
 
     fun stop() {
@@ -76,8 +86,8 @@ class QuestQueue(
     private fun quest(id: String): Quest? = api.state.value.quests.find { it.id == id }
 
     private fun set(next: QueueState) {
-        _state.value = next
         save(next)
+        _state.value = next
     }
 
     private fun mark(id: String, status: ItemStatus, reason: String? = null) =
@@ -118,13 +128,13 @@ class QuestQueue(
                     continue
                 }
             }
-            val problem = watch(quest)
+            val problem = if (quest.task in HEARTBEAT_TASKS) beat(quest) else watch(quest)
             STOPS[problem]?.let { return hold(it) }
             mark(quest.id, if (problem == null) ItemStatus.DONE else ItemStatus.FAILED, problem)
             api.reload()
         }
         val left = _state.value.waiting.isNotEmpty()
-        set(_state.value.copy(phase = if (left) QueuePhase.PAUSED else QueuePhase.IDLE, notice = if (left) ENROLL_NOTICE else null))
+        set(_state.value.copy(phase = if (left) QueuePhase.PAUSED else QueuePhase.IDLE, notice = if (left) ENROLL_NOTICE else null, resumeAt = if (left) api.state.value.enrollBlockedUntil else 0))
     }
 
     private fun hold(notice: String) = set(_state.value.restored().copy(notice = notice))
@@ -196,6 +206,42 @@ class QuestQueue(
         }
     }
 
+    /** Discord times these itself, so only its answers move the progress. */
+    private suspend fun beat(quest: Quest): String? {
+        val target = quest.target.coerceAtMost(MAX_WATCH_SEC)
+        var value = maxOf(quest.progress, _state.value.running?.value ?: 0.0)
+        var errors = 0
+        var stalled = 0
+        report(quest.id, value)
+        while (true) {
+            val reply = answered { api.beat(quest.id, false) } ?: return OFFLINE
+            when {
+                reply.completed -> return null
+                reply.ok -> {
+                    errors = 0
+                    stalled = if (reply.value > value) 0 else stalled + 1
+                    value = maxOf(value, reply.value)
+                    report(quest.id, value)
+                    if (value >= target) {
+                        answered { api.beat(quest.id, true) } ?: return OFFLINE
+                        return confirm(quest.id)
+                    }
+                    if (stalled >= MAX_STALLED_BEATS) return NOT_COUNTED_NOTICE
+                }
+                // Discord's client signs itself out on a 401. Marked as failed, or the next resume would send it again.
+                reply.status == 401 -> {
+                    mark(quest.id, ItemStatus.FAILED, REFUSED_NOTICE)
+                    return SIGNED_OUT
+                }
+                reply.status == 403 -> return REFUSED_NOTICE
+                reply.status == 404 -> return failure(reply)
+                reply.status == 429 -> delay(reply.retryAfter.coerceIn(5, 600) * 1000L)
+                ++errors > MAX_WATCH_ERRORS -> return failure(reply)
+            }
+            delay(BEAT_MS)
+        }
+    }
+
     private suspend fun confirm(id: String): String? {
         repeat(3) {
             api.reload()
@@ -217,10 +263,14 @@ class QuestQueue(
         private const val OFFLINE_MS = 600_000L
         private const val OFFLINE_RETRY_MS = 10_000L
         private const val LIMITED = "limited"
-        private const val ENROLL_NOTICE = "Discord limits how many quests you can join. The rest will wait."
+        private const val ENROLL_NOTICE = "Discord limits how many quests you can join. The queue goes on when the wait is over."
         private const val WATCH_STEP_SEC = 5
         private const val MAX_WATCH_SEC = 7200.0
         private const val MAX_WATCH_ERRORS = 3
         private const val RETRY_MS = 2000L
+        private const val BEAT_MS = 20_000L
+        private const val MAX_STALLED_BEATS = 9
+        private const val REFUSED_NOTICE = "Discord refused this quest from your phone. Play it on a computer."
+        private const val NOT_COUNTED_NOTICE = "Discord is not counting this quest from your phone."
     }
 }

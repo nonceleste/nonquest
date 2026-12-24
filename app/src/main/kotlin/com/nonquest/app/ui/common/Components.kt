@@ -1,6 +1,7 @@
 package com.nonquest.app.ui.common
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,9 +10,11 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -46,22 +49,29 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
 import com.nonquest.app.R
 import com.nonquest.app.i18n.tr
 import com.nonquest.app.ui.theme.BrandInk
 import kotlinx.coroutines.delay
 
+val BarHeight = 60.dp
+val BarMargin = 14.dp
+
+/** What the floating bar covers at the bottom of a tab, with a little air above it. */
+@Composable
+fun barSpace(): Dp = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + BarMargin + BarHeight + 12.dp
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TabScaffold(title: String, tour: GuideHost.() -> GuideTour, actions: @Composable RowScope.() -> Unit = {}, header: @Composable () -> Unit = { Text(title, fontWeight = FontWeight.SemiBold) }, content: @Composable () -> Unit) {
+fun TabScaffold(title: String, tour: GuideHost.() -> GuideTour, actions: @Composable RowScope.() -> Unit = {}, showHelp: Boolean = true, header: @Composable () -> Unit = { Text(title, fontWeight = FontWeight.SemiBold) }, content: @Composable () -> Unit) {
     val guide = LocalGuide.current
     val welcomed by guide.welcomed.collectAsStateWithLifecycle()
     // The first tab is already here behind the welcome steps, so its tour waits until they are done.
@@ -79,7 +89,7 @@ fun TabScaffold(title: String, tour: GuideHost.() -> GuideTour, actions: @Compos
                 title = header,
                 actions = {
                     actions()
-                    IconButton(onClick = { guide.show(guide.tour()) }) {
+                    if (showHelp) IconButton(onClick = { guide.show(guide.tour()) }) {
                         Icon(Icons.AutoMirrored.Rounded.HelpOutline, contentDescription = tr("Guide"))
                     }
                 }
@@ -105,68 +115,40 @@ fun SubPageScaffold(title: String, onBack: () -> Unit, content: @Composable Colu
             )
         }
     ) { padding ->
-        Column(
-            Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).navigationBarsPadding(),
-            content = content
-        )
+        val scroll = rememberScrollState()
+        Box(Modifier.fillMaxSize().padding(padding)) {
+            // The last lines must be able to scroll out from under the button.
+            Column(Modifier.fillMaxSize().verticalScroll(scroll).navigationBarsPadding().padding(bottom = if (scroll.maxValue > 0) 64.dp else 0.dp), content = content)
+            BackToTop(scroll, Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(16.dp))
+        }
     }
 }
 
+/** Fills its place with a quest's picture. Discord makes these for a dark page, so what they leave open stays dark. */
 @Composable
-fun BrandAvatar(size: Dp, background: Color = MaterialTheme.colorScheme.background) {
-    Box(
-        Modifier.size(size).clip(RoundedCornerShape(size * 0.28f)).background(background),
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(
-            painterResource(R.drawable.nonquest_mark_mono),
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.secondary,
-            modifier = Modifier.size(size * 0.68f)
-        )
+fun QuestPicture(url: String, modifier: Modifier = Modifier, alignment: Alignment = Alignment.Center) {
+    Box(modifier.background(BrandInk), contentAlignment = Alignment.Center) {
+        if (url.isBlank()) {
+            Icon(painterResource(R.drawable.nonquest_mark_mono), contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(40.dp))
+        } else {
+            AsyncImage(url, contentDescription = null, contentScale = ContentScale.Crop, alignment = alignment, modifier = Modifier.fillMaxSize())
+        }
     }
 }
 
-@Composable
-fun QuestImage(url: String, size: Dp = 40.dp) {
-    if (url.isBlank()) {
-        BrandAvatar(size, MaterialTheme.colorScheme.surfaceContainer)
-        return
-    }
-    AsyncImage(
-        model = url,
-        contentDescription = null,
-        contentScale = ContentScale.Crop,
-        modifier = Modifier
-            .size(size)
-            .clip(RoundedCornerShape(size * 0.28f))
-            // Discord makes these pictures for a dark page, and many are white logos without a background.
-            .background(BrandInk)
-    )
-}
-
-@Composable
-fun SupportingLine(text: String, icon: ImageVector) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(14.dp))
-        Text(
-            text,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
-}
+val ButtonShape = RoundedCornerShape(50)
 
 /** Every button of the app that does something. Only destructive ones are red. */
 @Composable
-fun PillButton(
+fun ActionButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     primary: Boolean = false,
     danger: Boolean = false,
+    /** The second choice beside a primary button, as light as on Discord's quest cards. */
+    bright: Boolean = false,
     enabled: Boolean = true,
+    icon: ImageVector? = null,
     contentPadding: PaddingValues = ButtonDefaults.ContentPadding,
     content: @Composable RowScope.() -> Unit
 ) {
@@ -175,24 +157,41 @@ fun PillButton(
         Button(
             onClick = onClick,
             enabled = enabled,
-            shape = RoundedCornerShape(50),
+            shape = ButtonShape,
             elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp, 0.dp, 0.dp),
             colors = ButtonDefaults.buttonColors(
-                containerColor = if (danger) scheme.error else if (primary) scheme.primary else scheme.surfaceContainerHighest,
-                contentColor = if (danger) scheme.onError else if (primary) scheme.onPrimary else scheme.onSurface
+                containerColor = if (danger) scheme.error else if (primary) scheme.primary else if (bright) scheme.onSurface else scheme.surfaceContainerHighest,
+                contentColor = if (danger) scheme.onError else if (primary) scheme.onPrimary else if (bright) scheme.surface else scheme.onSurface
             ),
             contentPadding = contentPadding,
-            modifier = modifier.heightIn(min = 44.dp),
-            content = content
-        )
+            modifier = modifier.heightIn(min = 44.dp)
+        ) {
+            icon?.let { Icon(it, contentDescription = null, modifier = Modifier.padding(end = 7.dp).size(19.dp)) }
+            content()
+        }
     }
 }
 
+/** A small action beside a main button. */
+@Composable
+fun IconAction(icon: ImageVector, label: String, onClick: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    Box(
+        Modifier.size(44.dp).clip(ButtonShape)
+            .background(scheme.surfaceContainerHighest)
+            .clickable(role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) { Icon(icon, contentDescription = label, tint = scheme.onSurface, modifier = Modifier.size(21.dp)) }
+}
+
+@Composable
+fun discordIcon(): ImageVector = ImageVector.vectorResource(R.drawable.ic_discord)
+
 /** The one main step of a screen or sheet. */
 @Composable
-fun WideButton(label: String, modifier: Modifier = Modifier, primary: Boolean = true, enabled: Boolean = true, onClick: () -> Unit) =
-    PillButton(onClick, modifier.fillMaxWidth().heightIn(min = 52.dp), primary = primary, enabled = enabled) {
-        Text(label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+fun WideButton(label: String, modifier: Modifier = Modifier, primary: Boolean = true, enabled: Boolean = true, icon: ImageVector? = null, onClick: () -> Unit) =
+    ActionButton(onClick, modifier.fillMaxWidth().heightIn(min = 52.dp), primary = primary, enabled = enabled, icon = icon) {
+        Text(label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
     }
 
 /** One of a few choices side by side. The chosen one is blue. */

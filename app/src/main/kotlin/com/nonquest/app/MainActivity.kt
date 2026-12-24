@@ -1,5 +1,6 @@
 package com.nonquest.app
 
+import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
 import android.view.ViewGroup
@@ -21,6 +22,7 @@ import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nonquest.app.navigation.AppNavigation
+import com.nonquest.app.notice.Destination
 import com.nonquest.app.ui.intro.LaunchIntro
 import com.nonquest.app.ui.theme.PuddleThemeHost
 import kotlinx.coroutines.delay
@@ -28,6 +30,9 @@ import kotlinx.coroutines.delay
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         val app = application as NonquestApp
+        // A running queue keeps the process alive for hours, so this looks at how the screen was opened and not at the process.
+        val playIntro = !rebuilt && intent.action == Intent.ACTION_MAIN
+        rebuilt = false
         var splashGone by mutableStateOf(false)
         // The app's cat starts exactly where the splash cat stands, so the splash must vanish without a fade.
         installSplashScreen().setOnExitAnimationListener { splash ->
@@ -35,6 +40,7 @@ class MainActivity : ComponentActivity() {
             splashGone = true
         }
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) take(intent)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
@@ -43,7 +49,7 @@ class MainActivity : ComponentActivity() {
             val welcomed by app.prefs.welcomed.collectAsStateWithLifecycle()
             val followSystem by app.prefs.followSystem.collectAsStateWithLifecycle()
             val savedDark by app.prefs.darkTheme.collectAsStateWithLifecycle()
-            var introDone by remember { mutableStateOf(introPlayed || !app.prefs.welcomed.value) }
+            var introDone by remember { mutableStateOf(!playIntro || !app.prefs.welcomed.value) }
             val dark = if (followSystem) isSystemInDarkTheme() else savedDark
             LaunchedEffect(introDone) {
                 // Loading Discord blocks the screen for a moment, which would freeze the opening animation.
@@ -64,8 +70,8 @@ class MainActivity : ComponentActivity() {
                 }
             }
             PuddleThemeHost(dark, onStatusBarTheme = { barsDark = it }) {
-                AppNavigation(app.session, app.accounts, app.prefs, app.desk, app.updater, splashGone, introDone, onWordmarkPlaced = { wordmark = it })
-                if (!introDone) LaunchIntro(splashGone, wordmark, onFinished = { introPlayed = true; introDone = true })
+                AppNavigation(app.session, app.accounts, app.prefs, app.desk, app.updater, app.request, splashGone, introDone, onWordmarkPlaced = { wordmark = it })
+                if (!introDone) LaunchIntro(splashGone, wordmark, onFinished = { introDone = true })
             }
         }
         // After setContent, which clears the window. Off to the side, so the page keeps its size and stays alive but is never drawn.
@@ -77,10 +83,26 @@ class MainActivity : ComponentActivity() {
         })
     }
 
+    override fun onDestroy() {
+        rebuilt = isChangingConfigurations
+        super.onDestroy()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        take(intent)
+    }
+
+    private fun take(intent: Intent) {
+        // Android hands the old notification back when the app is reopened from the list of recent apps.
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        Destination.entries.find { it.name == intent.action }?.let { (application as NonquestApp).request.value = it }
+    }
+
     private companion object {
         const val PARKED_PX = 100_000f
 
-        /** Kept per process, because Android hands back saved state even on a fresh start from the launcher. */
-        var introPlayed = false
+        /** Set when Android only builds the screen again, such as after a change of the text size. */
+        var rebuilt = false
     }
 }

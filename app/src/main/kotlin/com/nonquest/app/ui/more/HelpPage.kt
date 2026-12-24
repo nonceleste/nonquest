@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.BatteryAlert
 import androidx.compose.material.icons.outlined.CardGiftcard
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.DesktopWindows
@@ -49,36 +50,43 @@ private fun guideTopics() = listOf(
         tr("Your password manager can fill in the fields. Tap a field to see what it offers."),
         tr("With Discord on another phone, tap QR code and scan it there."),
         tr("Passkeys work only in Discord\u2019s own app, because Discord allows no other app to use them."),
-        tr("Close the page when your messages appear. Your quests load by themselves."),
-        tr("nonquest does not read or store your password or token.")
+        tr("After signing in, tap See quests at the bottom."),
+        tr("You can also sign in with a token. It opens the whole account, so never share it."),
+        tr("nonquest does not store your password or token.")
     )),
     GuideTopic(Icons.Outlined.Person, tr("Profiles"), tr("Separate accounts that never mix"), listOf(
-        tr("Tap the plus button to add a profile, then sign in with your own account."),
+        tr("Tap the add button at the top right, then sign in with your own account."),
         tr("One profile is active at a time. The others stay signed in."),
         tr("Tap a profile to see the quests of that account."),
-        tr("The three dots next to a profile let you rename it, sign out, or delete it.")
+        tr("The three dots on the page of a profile let you rename it, sign out, or delete it.")
     )),
-    GuideTopic(Icons.Outlined.PlayCircle, tr("Run quests"), tr("Watch quests run on this phone"), listOf(
-        tr("Tap Custom to pick several quests at once, or tap them in the list."),
-        tr("Tap Start. They run one after another in real time, also with the screen off."),
+    GuideTopic(Icons.Outlined.PlayCircle, tr("Run quests"), tr("Watch, Play, and Stream quests"), listOf(
+        tr("Tap Start on a quest, or tap Pick on several and start them together."),
+        tr("They run one after another in real time, also with the screen off when your phone allows it."),
         tr("The Queue tab shows the quest that runs now and the ones after it."),
-        tr("Play quests count only with Discord on a computer. You can join them here and see their progress.")
+        tr("Play and Stream quests can get your account signed out or restricted. Playing on your computer is the safer way.")
     )),
     GuideTopic(Icons.Outlined.CardGiftcard, tr("Claim rewards"), tr("In the Discord app or here"), listOf(
         tr("Tap Claim on a finished quest before the date shown there. Discord opens at that quest."),
         tr("Press the marked button there. If a captcha shows, solve it yourself."),
         tr("nonquest shows when the reward is yours, and Next takes you to the next one."),
         tr("Rewards you already have are under Claimed. Tap one to see it on Discord, for example to copy a code."),
-        tr("With the Discord app installed, claims open there. To stay in nonquest, open More, then Quests.")
+        tr("With the Discord app installed, nonquest asks once where to claim. Change it under More, Quests.")
     )),
     GuideTopic(Icons.Outlined.Tune, tr("Sort and filter"), tr("Find the quest you want"), listOf(
         tr("Quests are grouped by what you can do with them."),
-        tr("Change the order with the button next to Custom."),
+        tr("The button at the top right opens search, Custom, the order, and Filter."),
         tr("Use Filter to choose rewards, tasks, and status.")
     )),
     GuideTopic(Icons.Outlined.Schedule, tr("Join limit"), tr("Discord limits how many quests you can join"), listOf(
         tr("The countdown shows when you can join again."),
+        tr("With nonquest open, the queue then goes on by itself. Otherwise a notification brings you back."),
         tr("Quests you already joined still run.")
+    )),
+    GuideTopic(Icons.Outlined.BatteryAlert, tr("The queue stops with the screen off"), tr("Battery settings of your phone"), listOf(
+        tr("Open More, then Quests, and allow it to run with the screen off."),
+        tr("Infinix, Xiaomi, OPPO, vivo and similar phones also need autostart. Look for it in the settings under Apps or Battery."),
+        tr("Do not swipe nonquest away while quests run.")
     )),
     GuideTopic(Icons.Outlined.CloudOff, tr("Discord does not load"), tr("Connection and WebView"), listOf(
         tr("Check your connection, then tap the refresh button."),

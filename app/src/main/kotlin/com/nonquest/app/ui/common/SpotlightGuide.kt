@@ -402,7 +402,7 @@ fun SpotlightGuideOverlay(
                                 Text(tr("Back"))
                             }
                         }
-                        PillButton({ if (safeIndex < steps.lastIndex) index = safeIndex + 1 else dismiss() }, primary = true, enabled = !closing) {
+                        ActionButton({ if (safeIndex < steps.lastIndex) index = safeIndex + 1 else dismiss() }, primary = true, enabled = !closing) {
                             Text(if (safeIndex < steps.lastIndex) tr("Next") else tr("Done"))
                         }
                     }

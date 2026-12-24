@@ -3,14 +3,20 @@ package com.nonquest.app
 import com.nonquest.app.discord.PageMessage
 import com.nonquest.app.discord.SessionPhase
 import com.nonquest.app.discord.SessionState
+import com.nonquest.app.discord.cleanToken
+import com.nonquest.app.discord.isLockedToken
 import com.nonquest.app.discord.desktopSiteAgent
 import com.nonquest.app.discord.isDiscordPage
 import com.nonquest.app.discord.reduce
-import com.nonquest.app.quests.statusLine
-import com.nonquest.app.quests.subtitle
+import com.nonquest.app.discord.tokenScript
+import com.nonquest.app.quests.ClaimPlace
 import com.nonquest.app.quests.Quest
+import com.nonquest.app.quests.claimPlace
+import com.nonquest.app.quests.durationLabel
+import com.nonquest.app.quests.endLabel
 import com.nonquest.app.quests.matching
 import com.nonquest.app.quests.statusLine
+import com.nonquest.app.quests.subtitle
 import com.nonquest.app.quests.visibleAt
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -33,8 +39,8 @@ class QuestTest {
 
     @Test
     fun describesQuests() {
-        assertEquals("Watch, 40 sec", quest("a").statusLine())
-        assertEquals("Play on a computer, 15 min, joined", quest("a").copy(task = "PLAY_ON_DESKTOP", target = 900.0, enrolled = true).statusLine())
+        assertEquals("Watch the video of A for 40 sec and get 700 Orbs.", quest("a").copy(name = "A", orbs = 700).statusLine())
+        assertEquals("Play A for 15 min and get Hat.", quest("a").copy(name = "A", reward = "Hat", task = "PLAY_ON_DESKTOP", target = 900.0, enrolled = true).statusLine())
         assertEquals("Unknown task", quest("a").copy(task = "NEW").statusLine())
         assertEquals(1, listOf(quest("a"), quest("b")).matching(" quest B ").size)
     }
@@ -86,16 +92,33 @@ class QuestTest {
     }
 
     @Test
+    fun takesOnlyTokensThatAreSafeInsideAScript() {
+        val dots = "a".repeat(24) + ".Bc-_9z." + "x".repeat(38)
+        val locked = "dQw4w9WgXcQ:" + "aB/+".repeat(30) + "="
+        assertEquals(dots, cleanToken("  \"$dots\"\n"))
+        assertTrue(tokenScript(dots).contains("JSON.stringify('$dots')"))
+        assertNull(cleanToken(locked))
+        assertTrue(isLockedToken(locked))
+        listOf("", "abc", "short", "$dots');alert(1)//", dots.replace('.', ' ')).forEach { assertNull(cleanToken(it)) }
+    }
+
+    @Test
+    fun shortTimesStayInSeconds() {
+        assertEquals("35 sec of 70 sec, 35 sec left", quest("a").copy(target = 70.0, progress = 35.0, enrolled = true).statusLine())
+        assertEquals(listOf("1 min", "2 min", "3 min"), listOf(60.0, 120.0, 150.0).map(::durationLabel))
+    }
+
+    @Test
     fun rowsSayWhatAQuestIsAndWhenItEnds() {
         val now = 1_800_000_000_000
         val hour = 3_600_000L
         val quest = Quest("1", "Werwulf", game = "In Theaters December 25", task = "WATCH_VIDEO", target = 60.0, expiresAt = now + 5 * hour)
         assertEquals("Werwulf (In Theaters December 25)", quest.subtitle())
         assertEquals("Marvel Rivals Trailer", quest.copy(name = "Marvel Rivals Trailer", game = "Marvel Rivals").subtitle())
-        assertEquals("Watch, 1 min, ends in 5 h", quest.statusLine(now))
-        assertEquals("Watch, 1 min, joined", quest.copy(enrolled = true, expiresAt = 0).statusLine(now))
-        assertEquals("Play on PC or console, 5 min of 15 min, joined", quest.copy(task = "PLAY_ON_DESKTOP", console = true, target = 900.0, progress = 300.0, enrolled = true, expiresAt = 0).statusLine(now))
-        assertTrue(quest.copy(completed = true, claimUntil = now + 30 * 24 * hour).statusLine(now).startsWith("Claim before "))
+        assertEquals("ends in 5 h", quest.endLabel(now))
+        assertNull(quest.copy(expiresAt = 0).endLabel(now))
+        assertEquals("9 min of 15 min, 6 min left", quest.copy(task = "PLAY_ON_DESKTOP", target = 900.0, progress = 562.0, enrolled = true).statusLine())
+        assertTrue(quest.copy(completed = true, claimUntil = now + 30 * 24 * hour).statusLine().startsWith("Claim before "))
     }
 
     @Test
@@ -111,5 +134,13 @@ class QuestTest {
     fun aFailedBalanceKeepsTheLastOne() {
         val known = signedIn.reduce(PageMessage.Quests(emptyList(), orbs = 700), 1)
         assertEquals(700, known.reduce(PageMessage.Quests(emptyList(), orbs = -1), 2).orbs)
+    }
+
+    @Test
+    fun asksWhereToClaimOnlyWhenThereIsAChoice() {
+        assertNull(claimPlace(null, appInstalled = true))
+        assertEquals(ClaimPlace.APP, claimPlace(ClaimPlace.APP, appInstalled = true))
+        assertEquals(ClaimPlace.HERE, claimPlace(ClaimPlace.HERE, appInstalled = true))
+        listOf(null, ClaimPlace.APP, ClaimPlace.HERE).forEach { assertEquals(ClaimPlace.HERE, claimPlace(it, appInstalled = false)) }
     }
 }

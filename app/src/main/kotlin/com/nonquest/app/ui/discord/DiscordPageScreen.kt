@@ -10,21 +10,25 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material.icons.rounded.Password
+import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -58,13 +62,14 @@ import com.nonquest.app.quests.Quest
 import com.nonquest.app.quests.title
 import com.nonquest.app.quests.visibleAt
 import com.nonquest.app.queue.QuestDesk
-import com.nonquest.app.ui.common.PillButton
+import com.nonquest.app.ui.common.ActionButton
 import com.nonquest.app.ui.panel.NonquestPanel
 import com.nonquest.app.ui.quests.rememberQuestView
+import com.nonquest.app.ui.quests.rememberVisibleQuests
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun DiscordPageScreen(session: DiscordSession, desk: QuestDesk, prefs: AppPrefs, onOpenPc: () -> Unit, onClose: () -> Unit) {
+fun DiscordPageScreen(session: DiscordSession, desk: QuestDesk, prefs: AppPrefs, onSeeQuests: () -> Unit, onClose: () -> Unit) {
     val activity = LocalActivity.current ?: return
     val loading by session.loading.collectAsStateWithLifecycle()
     val state by session.state.collectAsStateWithLifecycle()
@@ -74,7 +79,10 @@ fun DiscordPageScreen(session: DiscordSession, desk: QuestDesk, prefs: AppPrefs,
 
     var showPanel by rememberSaveable { mutableStateOf(false) }
     var qr by rememberSaveable { mutableStateOf(false) }
+    val refused by session.tokenRefused.collectAsStateWithLifecycle()
     val signedOut = state.phase == SessionPhase.SIGNED_OUT
+    var cameToSignIn by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(signedOut) { if (signedOut) cameToSignIn = true }
     LaunchedEffect(qr, loading, signedOut) { if (signedOut && !loading) session.showQr(qr) }
     val claiming by session.claiming.collectAsStateWithLifecycle()
     DisposableEffect(session) { onDispose { session.endClaim(); session.refreshAfterPage() } }
@@ -117,7 +125,8 @@ fun DiscordPageScreen(session: DiscordSession, desk: QuestDesk, prefs: AppPrefs,
                 )
             }
         }
-        if (signedOut && !WindowInsets.isImeVisible) SignInBar(qr) { qr = !qr }
+        if (signedOut && !WindowInsets.isImeVisible) SignInBar(qr, refused) { qr = !qr }
+        if (cameToSignIn && state.phase == SessionPhase.SIGNED_IN && claiming == null) SignedInBar(state, onSeeQuests)
         claiming?.let { claim ->
             state.quests.find { it.id == claim.id }?.let { quest ->
                 ClaimBar(quest, claim.step, state, onOpen = { session.openQuest(it.id, claim = true) }, onCheck = { session.refresh(); session.openQuest(claim.id, claim = true) }, onDone = onClose)
@@ -126,14 +135,41 @@ fun DiscordPageScreen(session: DiscordSession, desk: QuestDesk, prefs: AppPrefs,
     }
 
     if (showPanel) {
-        val view = rememberQuestView(state, desk, prefs, onStarted = {}, onOpenPc = { showPanel = false; onOpenPc() }) { showPanel = false; session.openQuest(it.id, claim = it.readyToClaim) }
+        val view = rememberQuestView(state, desk, prefs, onStarted = {}) { showPanel = false; session.openQuest(it.id, claim = it.readyToClaim) }
         NonquestPanel(view, onRefresh = session::refresh, onDismiss = { showPanel = false })
+    }
+}
+
+/** Signing in ends on Discord's chat page, which gives no hint that nonquest is ready. */
+@Composable
+private fun SignedInBar(state: SessionState, onSeeQuests: () -> Unit) {
+    val quests = rememberVisibleQuests(state).count { !it.claimed }
+    Row(
+        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer).padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+        Column(Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(tr("Signed in as %s", state.userName), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            Text(
+                when {
+                    state.syncedAt == null -> tr("Loading the quests of this account")
+                    quests == 0 -> tr("No quests right now")
+                    quests == 1 -> tr("1 quest found")
+                    else -> tr("%s quests found", quests)
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        ActionButton(onSeeQuests, primary = true) { Text(tr("See quests")) }
     }
 }
 
 /** The ways to sign in here. Discord lets only its own app use passkeys, so this says what works instead. */
 @Composable
-private fun SignInBar(qr: Boolean, onSwitch: () -> Unit) {
+private fun SignInBar(qr: Boolean, tokenRefused: Boolean, onSwitch: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer).padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -141,17 +177,17 @@ private fun SignInBar(qr: Boolean, onSwitch: () -> Unit) {
     ) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
-                if (qr) tr("Scan with Discord on another phone") else tr("Use a password or a QR code"),
+                if (qr) tr("Scan with Discord on another phone") else if (tokenRefused) tr("Discord did not accept the token") else tr("Use a password or a QR code"),
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold
             )
             Text(
-                if (qr) tr("Open Settings there, then tap Scan QR Code.") else tr("Passkeys work only in Discord\u2019s own app."),
+                if (qr) tr("Open Settings there, then tap Scan QR Code.") else if (tokenRefused) tr("Sign in with your password or a QR code instead.") else tr("Passkeys work only in Discord\u2019s own app."),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
-        PillButton(onSwitch) { Text(if (qr) tr("Password") else tr("QR code")) }
+        ActionButton(onSwitch, icon = if (qr) Icons.Rounded.Password else Icons.Rounded.QrCode2) { Text(if (qr) tr("Password") else tr("QR code")) }
     }
 }
 
@@ -184,11 +220,11 @@ private fun ClaimBar(quest: Quest, step: ClaimStep, state: SessionState, onOpen:
             )
         }
         when {
-            !quest.claimed && step == ClaimStep.PRESSED -> PillButton(onCheck) { Text(tr("Check")) }
-            !quest.claimed && step == ClaimStep.MISSING -> PillButton({ onOpen(quest) }, primary = true) { Text(tr("Try again")) }
+            !quest.claimed && step == ClaimStep.PRESSED -> ActionButton(onCheck, icon = Icons.Rounded.Refresh) { Text(tr("Check")) }
+            !quest.claimed && step == ClaimStep.MISSING -> ActionButton({ onOpen(quest) }, primary = true, icon = Icons.Rounded.Refresh) { Text(tr("Try again")) }
             !quest.claimed -> Unit
-            left.isEmpty() -> PillButton(onDone, primary = true) { Text(tr("Done")) }
-            else -> PillButton({ onOpen(left.first()) }, primary = true) { Text(tr("Next")) }
+            left.isEmpty() -> ActionButton(onDone, primary = true, icon = Icons.Rounded.Check) { Text(tr("Done")) }
+            else -> ActionButton({ onOpen(left.first()) }, primary = true, icon = Icons.Rounded.SkipNext) { Text(tr("Next")) }
         }
     }
 }

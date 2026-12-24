@@ -28,6 +28,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.NewReleases
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SystemUpdate
@@ -61,13 +62,14 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nonquest.app.BuildConfig
 import com.nonquest.app.i18n.AppLanguage
 import com.nonquest.app.i18n.tr
+import com.nonquest.app.ui.common.ActionButton
 import com.nonquest.app.ui.common.GuideTarget
 import com.nonquest.app.ui.common.GuideTour
 import com.nonquest.app.ui.common.Motion
-import com.nonquest.app.ui.common.PillButton
 import com.nonquest.app.ui.common.SpotlightShape
 import com.nonquest.app.ui.common.TabScaffold
 import com.nonquest.app.ui.common.WideButton
+import com.nonquest.app.ui.common.barSpace
 import com.nonquest.app.ui.common.guideTarget
 import com.nonquest.app.ui.common.pressClickable
 import com.nonquest.app.update.REPO
@@ -113,7 +115,7 @@ fun UpdatesScreen(updater: Updater) {
                 state.step == UpdateStep.CHECKING -> Checking()
                 release == null -> NoUpdate(state) { updater.check() }
                 else -> Column(
-                    Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 48.dp),
+                    Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = barSpace()),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     state.problem?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface) }
@@ -129,8 +131,8 @@ fun UpdatesScreen(updater: Updater) {
             containerColor = MaterialTheme.colorScheme.surfaceContainer,
             tonalElevation = 0.dp,
             title = { Text(tr("Install the update?")) },
-            text = { Text(tr("nonquest downloads %s and closes while Android installs it. A running quest stops and goes on afterwards.", release.tag)) },
-            confirmButton = { PillButton({ confirm = false; updater.download(activity) }, primary = true) { Text(tr("Download")) } },
+            text = { Text(tr("nonquest downloads %s and closes while Android installs it. A running quest pauses, and you can resume it afterwards.", release.tag)) },
+            confirmButton = { ActionButton({ confirm = false; updater.download(activity) }, primary = true, icon = Icons.Rounded.Download) { Text(tr("Download")) } },
             dismissButton = { TextButton({ confirm = false }) { Text(tr("Cancel"), color = MaterialTheme.colorScheme.onSurfaceVariant) } }
         )
     }
@@ -169,7 +171,7 @@ private fun NoUpdate(state: UpdateState, onCheck: () -> Unit) = Box(Modifier.fil
         )
         Text(tr("Installed version %s", BuildConfig.VERSION_NAME), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
         Spacer(Modifier.height(4.dp))
-        PillButton(onCheck) { Text(tr("Check now")) }
+        ActionButton(onCheck, icon = Icons.Rounded.Refresh) { Text(tr("Check now")) }
     }
 }
 
@@ -214,7 +216,7 @@ private fun UpdateCard(release: Release, state: UpdateState, modifier: Modifier,
                 notes.forEach { Text(it, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant) }
                 state.notice?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = scheme.secondary) }
                 val ready = state.file != null
-                WideButton(if (ready) tr("Install") else tr("Download and install"), enabled = state.step == UpdateStep.IDLE, onClick = if (ready) onInstall else onDownload)
+                WideButton(if (ready) tr("Install") else tr("Download and install"), enabled = state.step == UpdateStep.IDLE, icon = Icons.Rounded.Download, onClick = if (ready) onInstall else onDownload)
             }
         }
     }

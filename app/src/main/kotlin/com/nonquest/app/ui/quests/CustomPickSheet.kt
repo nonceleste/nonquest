@@ -31,7 +31,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.nonquest.app.i18n.tr
 import com.nonquest.app.quests.CustomPick
-import com.nonquest.app.quests.QuestCategory
 import com.nonquest.app.quests.RewardKind
 import com.nonquest.app.quests.TaskKind
 import com.nonquest.app.quests.category
@@ -42,7 +41,7 @@ import com.nonquest.app.quests.orbsFor
 import com.nonquest.app.quests.sortedFor
 import com.nonquest.app.quests.taskKind
 import com.nonquest.app.ui.common.ChoiceChip
-import com.nonquest.app.ui.common.PillButton
+import com.nonquest.app.ui.common.ActionButton
 import com.nonquest.app.ui.common.WideButton
 import kotlin.math.roundToInt
 
@@ -88,11 +87,10 @@ fun CustomPickSheet(view: QuestView, onDismiss: () -> Unit) {
                         }
                     }
                 }
-                val elsewhere = open.count { it.category == QuestCategory.COMPUTER || it.category == QuestCategory.OTHER }
-                if (elsewhere > 0) {
-                    val kinds = TaskKind.entries.mapNotNull { kind ->
-                        open.count { !it.canRun && it.taskKind == kind }.takeIf { it > 0 }?.let { "${tr(kind.label)} $it" }
-                    }.joinToString(", ")
+                val kinds = TaskKind.entries.mapNotNull { kind ->
+                    open.count { !it.canRun && it.taskKind == kind }.takeIf { it > 0 }?.let { "${tr(kind.label)} $it" }
+                }.joinToString(", ")
+                if (kinds.isNotEmpty()) {
                     Text(
                         tr("Not included, because a phone cannot run them: %s.", kinds),
                         style = MaterialTheme.typography.bodySmall,
@@ -110,7 +108,7 @@ fun CustomPickSheet(view: QuestView, onDismiss: () -> Unit) {
                                 enabled = total > 1,
                                 modifier = Modifier.weight(1f)
                             )
-                            PillButton({ pick = pick.copy(limit = null) }) { Text(tr("All")) }
+                            ActionButton({ pick = pick.copy(limit = null) }) { Text(tr("All")) }
                         }
                     }
                 }
@@ -123,8 +121,8 @@ fun CustomPickSheet(view: QuestView, onDismiss: () -> Unit) {
                 modifier = Modifier.padding(top = 18.dp, bottom = 12.dp)
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PillButton({ pick = CustomPick() }, Modifier.heightIn(min = 52.dp)) { Text(tr("Reset")) }
-                WideButton(tr("Select %s quests", chosen.size), Modifier.weight(1f), enabled = chosen.isNotEmpty()) { view.desk.select(chosen); onDismiss() }
+                ActionButton({ pick = CustomPick() }, Modifier.heightIn(min = 52.dp)) { Text(tr("Reset")) }
+                WideButton(if (chosen.size == 1) tr("Select 1 quest") else tr("Select %s quests", chosen.size), Modifier.weight(1f), enabled = chosen.isNotEmpty()) { view.desk.select(chosen); onDismiss() }
             }
         }
     }

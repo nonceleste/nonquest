@@ -10,6 +10,7 @@ nonquest/
 │   │   ├── discord/     WebView session, page messages, trusted addresses
 │   │   ├── quests/      Quest model and list rules
 │   │   ├── update/      Release check, download, and APK checks
+│   │   ├── notice/      Notifications and their layouts
 │   │   ├── queue/       Queue rules, runner, storage, background service
 │   │   ├── i18n/        English and Indonesian texts
 │   │   ├── navigation/  Tabs and page routes
@@ -42,7 +43,7 @@ flowchart LR
 - Only `discord/` knows about the WebView. Only `engine/src` knows about Discord's internal modules.
 - The bridge accepts messages from the main frame of `https://discord.com` only. Each message is typed and validated. Unknown messages are rejected.
 - Each profile uses its own WebView profile, so cookies and storage never mix. A deleted profile is wiped at once, and its files go at the next start.
-- The token stays inside the page and never crosses the bridge.
+- The token stays inside the page and never crosses the bridge. A pasted token only goes in.
 - Other sites open in the system browser.
 - Screens receive state and send events. They hold no quest logic.
 - Quest rules are plain functions with unit tests.

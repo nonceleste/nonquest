@@ -12,7 +12,7 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import com.nonquest.app.AppPrefs
 
-enum class GuideTarget { ACCOUNT, REFRESH, QUEST, CENTER_BUTTON, QUEUE, CHECK, UPDATE }
+enum class GuideTarget { ACCOUNT, QUEST, TOOLS, ADD, QUEUE, CHECK, UPDATE }
 
 class GuideTour(val id: String, val steps: List<SpotlightStep>)
 
@@ -45,7 +45,7 @@ class GuideHost(private val prefs: AppPrefs) {
         if (active == null && prefs.welcomed.value && !prefs.isGuideSeen(tour.id)) show(tour)
     }
 
-    fun skipAll() = listOf("quests", "queue", "updates").forEach(prefs::markGuideSeen)
+    fun skipAll() = listOf("quests", "profile", "quest_tools", "queue", "updates").forEach(prefs::markGuideSeen)
 
     fun close() {
         active = null

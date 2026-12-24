@@ -7,44 +7,48 @@
 <p align="center">English | <a href="README.id.md">Indonesia</a></p>
 
 <p align="center">
-  <img src="docs/images/profiles.webp" width="190" alt="A list of three profiles, each with its own quests">
-  <img src="docs/images/quests.webp" width="190" alt="One open profile with quests ready to claim and quests to run">
-  <img src="docs/images/queue.webp" width="190" alt="The queue with one running quest and two waiting">
-  <img src="docs/images/pc.webp" width="190" alt="Steps for finishing a game quest on a computer">
+  <img src="docs/images/profile.webp" width="190" alt="A profile with its Orbs and open quests">
+  <img src="docs/images/quests.webp" width="190" alt="Quest cards with the reward, the time, and the end date">
+  <img src="docs/images/queue.webp" width="190" alt="The queue with a running quest and the next one">
+  <img src="docs/images/claim.webp" width="190" alt="A finished quest that is ready to claim">
 </p>
 
-<p align="center"><sub>The screenshots use invented accounts and games.</sub></p>
+<p align="center"><sub>Real quests from Discord on 24 December 2026, shown with an example account. Game pictures belong to their publishers.</sub></p>
 
 > [!WARNING]
 > Discord discourages quest automation and may warn or restrict accounts. Use nonquest at your own risk.
 
 > [!NOTE]
-> This is version 0.0.1 beta. Expect bugs, and please [report them](https://github.com/nonceleste/nonquest/issues).
+> Found a problem? Please [report it](https://github.com/nonceleste/nonquest/issues).
 
 ## What it does
 
-- **Runs Watch quests** one after another in real time, also with the screen off.
+- **Runs quests one after another** in real time, with a countdown in the notification. It goes on with the screen off when your phone allows it.
+- **Looks like Discord.** Quests show the picture of the game, the reward, and the date they end.
 - **Keeps profiles apart.** Each one signs in with its own Discord account. One is active at a time.
 - **Shows only what Discord sends.** Quests, rewards, and Orbs come from the account itself.
 - **Guides claims.** Claim opens Discord at that quest. You press the button and solve any captcha.
-- **Helps with game quests.** Discord counts them only on a computer, so nonquest lets you join and shows the steps.
+- **Has a safer way for game quests.** For those, nonquest tells Discord it is the desktop app, which Discord may punish. The app also shows how to finish them on a computer.
 - **Updates itself** from GitHub releases, after checking the file and its signature.
 
 | Quest type | On the phone |
 |---|---|
 | Watch | Runs in nonquest |
-| Play, Stream | Join here, play on a computer |
-| Console, achievement | Join here, play in the game |
+| Play | Runs in nonquest, with more account risk |
+| Stream, activity | Built in, but not yet confirmed with a real quest |
+| Console only | Join here, play on your Xbox or PlayStation |
+| Achievement | Join here, play in the game |
 
 ## Install
 
 1. Get the APK from [Releases](https://github.com/nonceleste/nonquest/releases). You need Android 8.0 or newer.
 2. Open the file and allow the installation.
 3. Open your profile in nonquest, tap **Sign in**, and sign in on Discord's own page.
+4. When you start your first queue, allow nonquest to run in the background. Infinix, Xiaomi, OPPO, vivo, and similar phones also need autostart, or they stop the queue.
 
 ## Privacy
 
-- You sign in on Discord's page. nonquest does not read or store your password or token.
+- You sign in on Discord's page. nonquest does not store your password or token. A token you paste goes straight to that page.
 - Each profile keeps its Discord session on your phone, apart from the others.
 - There is no nonquest server and no analytics. The app talks to Discord, and to GitHub for updates.
 

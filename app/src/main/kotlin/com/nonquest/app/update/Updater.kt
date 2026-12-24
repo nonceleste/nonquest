@@ -108,13 +108,9 @@ class Updater(private val app: Context, private val prefs: AppPrefs, private val
         val connection = connect("https://api.github.com/repos/$REPO/releases?per_page=30", "application/vnd.github+json")
         try {
             val status = connection.responseCode
-            if (status == 404) {
-                prefs.setRepoPublic(false)
-                return null
-            }
+            if (status == 404) return null
             check(status == 200) { releaseProblem(status) }
             val body = connection.inputStream.bufferedReader().use { it.readText() }
-            prefs.setRepoPublic(true)
             return newestRelease(body)
         } finally {
             connection.disconnect()

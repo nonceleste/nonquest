@@ -10,8 +10,9 @@ enum class QueuePhase { IDLE, RUNNING, PAUSED }
 @Serializable
 data class QueueItem(val id: String, val status: ItemStatus = ItemStatus.WAITING, val value: Double = 0.0, val reason: String? = null)
 
+/** [resumeAt] is when Discord's join limit ends. The queue goes on by itself then, and only then. */
 @Serializable
-data class QueueState(val items: List<QueueItem> = emptyList(), val phase: QueuePhase = QueuePhase.IDLE, val notice: String? = null) {
+data class QueueState(val items: List<QueueItem> = emptyList(), val phase: QueuePhase = QueuePhase.IDLE, val notice: String? = null, val resumeAt: Long = 0) {
     val running: QueueItem? get() = items.find { it.status == ItemStatus.RUNNING }
     val waiting: List<QueueItem> get() = items.filter { it.status == ItemStatus.WAITING }
     val done: Int get() = items.count { it.status == ItemStatus.DONE }
@@ -22,7 +23,7 @@ data class QueueState(val items: List<QueueItem> = emptyList(), val phase: Queue
 
     fun add(ids: List<String>): QueueState {
         val fresh = ids.distinct().filterNot(::holds)
-        return copy(items = items.filter { it.id !in fresh } + fresh.map { QueueItem(it) }, notice = null)
+        return copy(resumeAt = 0, items = items.filter { it.id !in fresh } + fresh.map { QueueItem(it) }, notice = null)
     }
 
     fun update(id: String, change: (QueueItem) -> QueueItem): QueueState = copy(items = items.map { if (it.id == id) change(it) else it })
@@ -34,10 +35,12 @@ data class QueueState(val items: List<QueueItem> = emptyList(), val phase: Queue
     )
 
     /** Quests already joined come before ones Discord may still refuse, and shorter ones finish first. */
-    fun next(quests: List<Quest>, enrollBlocked: Boolean): Quest? = waiting
-        .mapNotNull { item -> quests.find { it.id == item.id } }
-        .filter { it.enrolled || !enrollBlocked }
-        .minWithOrNull(compareBy({ !it.enrolled }, { it.secondsLeft }))
+    fun next(quests: List<Quest>, enrollBlocked: Boolean): Quest? = inOrder(quests).firstOrNull { it.enrolled || !enrollBlocked }
+
+    /** The waiting quests as they will run. */
+    fun inOrder(quests: List<Quest>): List<Quest> = waiting
+        .mapNotNull { item -> quests.find { it.id == item.id && !it.completed } }
+        .sortedWith(compareBy({ !it.enrolled }, { it.secondsLeft }))
 
     fun secondsLeft(quests: List<Quest>): Double = items
         .filter { it.status == ItemStatus.WAITING || it.status == ItemStatus.RUNNING }

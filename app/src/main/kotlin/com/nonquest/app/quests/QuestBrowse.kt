@@ -15,7 +15,7 @@ enum class QuestStatus(val label: String) { NEW("Not joined"), JOINED("Joined"),
 
 /** The sections of the quest list, in the order they appear. */
 enum class QuestCategory(val label: String) {
-    READY("Ready to claim"), PHONE("Runs on this phone"), COMPUTER("Needs a computer"), OTHER("Needs a console or the game"), CLAIMED("Claimed")
+    READY("Ready to claim"), PHONE("Runs on this phone"), OTHER("Needs the game"), CLAIMED("Claimed")
 }
 
 enum class QuestSort(val label: String) {
@@ -34,7 +34,6 @@ val Quest.category: QuestCategory get() = when {
     claimed -> QuestCategory.CLAIMED
     readyToClaim -> QuestCategory.READY
     canRun -> QuestCategory.PHONE
-    task == "PLAY_ON_DESKTOP" || task == "STREAM_ON_DESKTOP" -> QuestCategory.COMPUTER
     else -> QuestCategory.OTHER
 }
 
@@ -62,6 +61,27 @@ fun List<Quest>.sortedFor(sort: QuestSort): List<Quest> = when (sort) {
 }
 
 fun List<Quest>.byCategory(): Map<QuestCategory, List<Quest>> = groupBy { it.category }.toSortedMap()
+
+private const val SHORT_SECTION = 3
+
+/** One line of the quest list, so the list can be drawn and searched for a quest by the same rules. */
+sealed interface QuestEntry {
+    data class Title(val category: QuestCategory, val count: Int) : QuestEntry
+    data class Card(val quest: Quest) : QuestEntry
+    data class More(val category: QuestCategory, val count: Int, val open: Boolean) : QuestEntry
+}
+
+/** Grouped by what can be done with them. A long group starts short, so it never hides the ones below it. */
+fun List<Quest>.entries(filter: QuestFilter, sort: QuestSort, open: Set<QuestCategory>): List<QuestEntry> =
+    filter(filter::accepts).sortedFor(sort).byCategory().flatMap { (category, group) ->
+        val long = group.size > SHORT_SECTION + 1
+        val shown = if (long && category !in open) group.take(SHORT_SECTION) else group
+        buildList {
+            add(QuestEntry.Title(category, group.size))
+            shown.mapTo(this) { QuestEntry.Card(it) }
+            if (long) add(QuestEntry.More(category, group.size, category in open))
+        }
+    }
 
 /** Joined and not joined exclude each other, so [joined] is one choice: null takes both. */
 data class CustomPick(val rewards: Set<RewardKind> = emptySet(), val joined: Boolean? = null, val limit: Int? = null) {

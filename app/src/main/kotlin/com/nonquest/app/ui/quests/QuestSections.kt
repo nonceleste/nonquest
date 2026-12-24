@@ -1,65 +1,95 @@
 package com.nonquest.app.ui.quests
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.DesktopWindows
-import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.PhoneAndroid
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nonquest.app.AppPrefs
 import com.nonquest.app.discord.DiscordApp
 import com.nonquest.app.discord.SessionState
 import com.nonquest.app.i18n.tr
+import com.nonquest.app.quests.ClaimPlace
 import com.nonquest.app.quests.Quest
 import com.nonquest.app.quests.QuestCategory
+import com.nonquest.app.quests.QuestEntry
 import com.nonquest.app.quests.QuestFilter
 import com.nonquest.app.quests.QuestSort
-import com.nonquest.app.quests.byCategory
-import com.nonquest.app.quests.category
+import com.nonquest.app.quests.claimPlace
+import com.nonquest.app.quests.dateLabel
 import com.nonquest.app.quests.durationLabel
+import com.nonquest.app.quests.elapsedLabel
 import com.nonquest.app.quests.formatCount
+import com.nonquest.app.quests.goal
 import com.nonquest.app.quests.orbsFor
-import com.nonquest.app.quests.sortedFor
 import com.nonquest.app.quests.subtitle
 import com.nonquest.app.quests.visibleAt
 import com.nonquest.app.queue.ItemStatus
 import com.nonquest.app.queue.QuestDesk
 import com.nonquest.app.queue.QueuePhase
 import com.nonquest.app.queue.QueueState
-import com.nonquest.app.ui.common.PillButton
-import com.nonquest.app.ui.common.QuestImage
-import com.nonquest.app.ui.common.WideButton
+import com.nonquest.app.ui.common.ActionButton
+import com.nonquest.app.ui.common.IconAction
+import com.nonquest.app.ui.common.Motion
+import com.nonquest.app.ui.common.QuestPicture
+import com.nonquest.app.ui.common.discordIcon
 import java.text.DateFormat
 import java.util.Date
 import kotlinx.coroutines.delay
@@ -75,136 +105,156 @@ class QuestView(
     val onStarted: () -> Unit,
     onOpen: (Quest) -> Unit,
     onClaim: (Quest) -> Unit,
-    onExplain: (Quest) -> Unit,
-    val onOpenPc: () -> Unit
+    onExplain: (Quest) -> Unit
 ) {
     val actions = QuestRowActions(desk::toggle, onOpen, onClaim, onExplain)
     val picked = state.quests.filter { it.id in selected && it.canRun }
-    /** How far the running quest is, or null when nothing runs. */
-    val runningShare: Float? = (queue.running ?: queue.waiting.firstOrNull())?.takeIf { queue.isOpen }?.let { item ->
-        state.quests.find { it.id == item.id }?.takeIf { it.target > 0 }?.let { (maxOf(item.value, it.progress) / it.target).toFloat() } ?: 0f
-    }
+    /** The quest that runs now, or the one a paused queue goes on with. */
+    val current: Quest? = if (queue.isOpen) state.quests.find { it.id == queue.running?.id } ?: queue.inOrder(state.quests).firstOrNull() else null
+    private val currentItem = queue.items.find { it.id == current?.id }
+    val currentValue: Double = maxOf(currentItem?.value ?: 0.0, current?.progress ?: 0.0)
+    /** How far the current quest is, or null when the queue is empty. */
+    val runningShare: Float? = current?.takeIf { it.target > 0 }?.let { (currentValue / it.target).toFloat() }
+    fun shareOf(quest: Quest): Float = if (quest.id == current?.id) runningShare ?: 0f else 0f
     fun queued(quest: Quest) = queue.items.find { it.id == quest.id }?.takeIf { quest.canRun && (queue.isOpen || it.status == ItemStatus.FAILED) }
 }
 
-/** [onOpen] shows a quest on Discord's page inside nonquest. Claims go to the Discord app unless the user prefers that page. */
+/** [onOpen] shows a quest on Discord's page inside nonquest. The first claim asks whether to use that page or the Discord app. */
 @Composable
-fun rememberQuestView(state: SessionState, desk: QuestDesk, prefs: AppPrefs, onStarted: () -> Unit, onOpenPc: () -> Unit, onOpen: (Quest) -> Unit): QuestView {
+fun rememberQuestView(state: SessionState, desk: QuestDesk, prefs: AppPrefs, onStarted: () -> Unit, onOpen: (Quest) -> Unit): QuestView {
     val context = LocalContext.current
     val queue by desk.queue.state.collectAsStateWithLifecycle()
     val selected by desk.selected.collectAsStateWithLifecycle()
     val sort by desk.sort.collectAsStateWithLifecycle()
     val filter by desk.filter.collectAsStateWithLifecycle()
-    val claimHere by prefs.claimHere.collectAsStateWithLifecycle()
+    val chosen by prefs.claimPlace.collectAsStateWithLifecycle()
+    var asking by remember { mutableStateOf<Quest?>(null) }
+    fun claim(quest: Quest, place: ClaimPlace) {
+        if (place == ClaimPlace.HERE || !DiscordApp.openQuest(context, quest.id)) onOpen(quest)
+    }
+    asking?.let { quest ->
+        ClaimPlaceDialog(state.userName, onPick = { asking = null; prefs.setClaimPlace(it); claim(quest, it) }, onDismiss = { asking = null })
+    }
     var explained by remember { mutableStateOf<Quest?>(null) }
     explained?.let { quest ->
-        ElsewhereDialog(quest, onOpen = { explained = null; onOpen(quest) }, onOpenPc = { explained = null; onOpenPc() }, onDismiss = { explained = null })
+        ElsewhereDialog(quest, onOpen = { explained = null; onOpen(quest) }, onDismiss = { explained = null })
     }
     return QuestView(
         state, queue, selected, sort, filter, desk, onStarted, onOpen,
-        onClaim = { quest -> if (claimHere || !DiscordApp.isInstalled(context) || !DiscordApp.openQuest(context, quest.id)) onOpen(quest) },
-        onExplain = { explained = it },
-        onOpenPc = onOpenPc
+        onClaim = { quest ->
+            val place = claimPlace(chosen, DiscordApp.isInstalled(context))
+            if (place == null) asking = quest else claim(quest, place)
+        },
+        onExplain = { explained = it }
     )
 }
 
-/** Discord counts play time only from its own desktop app or a console, so the phone can join such a quest but not run it. */
+/** Asked once, at the first claim. The answer is kept and can be changed under More, Quests. */
 @Composable
-private fun ElsewhereDialog(quest: Quest, onOpen: () -> Unit, onOpenPc: () -> Unit, onDismiss: () -> Unit) {
-    val computer = quest.category == QuestCategory.COMPUTER
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surfaceContainer,
-        tonalElevation = 0.dp,
-        title = { Text(if (computer) tr("This quest needs a computer") else tr("This quest needs a console or the game")) },
-        text = {
-            Text(
-                if (computer) tr("Discord counts this only from its app on a computer, so a phone cannot run it. Join it here, then play with Discord open on your computer. The progress shows here too.")
-                else tr("Discord counts this only from the console or the game itself, so a phone cannot run it. You can join it here. The progress shows here too.")
-            )
-        },
-        confirmButton = { PillButton(onOpen, primary = true) { Text(if (quest.enrolled) tr("Open on Discord") else tr("Join on Discord")) } },
-        dismissButton = {
-            if (computer) TextButton(onOpenPc) { Text(tr("Play on PC"), color = MaterialTheme.colorScheme.secondary) }
-            else TextButton(onDismiss) { Text(tr("Close"), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+private fun ClaimPlaceDialog(userName: String, onPick: (ClaimPlace) -> Unit, onDismiss: () -> Unit) = AlertDialog(
+    onDismissRequest = onDismiss,
+    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+    tonalElevation = 0.dp,
+    title = { Text(tr("Where do you want to claim?")) },
+    text = {
+        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            PlaceOption(Icons.Outlined.Language, tr("In nonquest"), tr("Discord\u2019s page opens here at the quest, and nonquest leads you to the next reward.")) { onPick(ClaimPlace.HERE) }
+            PlaceOption(Icons.Outlined.PhoneAndroid, tr("In the Discord app"), tr("Sign in there as %s too, or the reward will not show.", userName)) { onPick(ClaimPlace.APP) }
+            Text(tr("nonquest remembers this. You can change it under More, Quests."), style = MaterialTheme.typography.bodySmall)
         }
-    )
+    },
+    confirmButton = {},
+    dismissButton = { TextButton(onDismiss) { Text(tr("Cancel"), color = MaterialTheme.colorScheme.onSurfaceVariant) } }
+)
+
+@Composable
+private fun PlaceOption(icon: ImageVector, title: String, detail: String, onClick: () -> Unit) = Row(
+    Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest).clickable(role = Role.Button, onClick = onClick).padding(16.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(14.dp)
+) {
+    Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+        Text(detail, style = MaterialTheme.typography.bodyMedium)
+    }
 }
+
+/** Achievements happen inside the game, so the phone can join such a quest but not run it. */
+@Composable
+private fun ElsewhereDialog(quest: Quest, onOpen: () -> Unit, onDismiss: () -> Unit) = AlertDialog(
+    onDismissRequest = onDismiss,
+    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+    tonalElevation = 0.dp,
+    title = { Text(if (quest.needsConsole) tr("This quest needs a console") else tr("This quest needs the game")) },
+    text = {
+        Text(
+            if (quest.needsConsole) tr("Discord counts this only from an Xbox or PlayStation linked to your Discord account, so a phone cannot run it. You can join it here. The progress shows here too.")
+            else tr("Discord counts this only from inside the game, so a phone cannot run it. You can join it here. The progress shows here too.")
+        )
+    },
+    confirmButton = { ActionButton(onOpen, primary = true, icon = discordIcon()) { Text(if (quest.enrolled) tr("Open on Discord") else tr("Join on Discord")) } },
+    dismissButton = { TextButton(onDismiss) { Text(tr("Close"), color = MaterialTheme.colorScheme.onSurfaceVariant) } }
+)
 
 @Composable
 fun rememberVisibleQuests(state: SessionState): List<Quest> = remember(state.quests) { state.quests.visibleAt(System.currentTimeMillis()) }
 
-private const val SHORT_SECTION = 3
-
-/** Quests grouped by what can be done with them. A long group starts short, so it never hides the ones below it. */
-fun LazyListScope.questSections(view: QuestView, quests: List<Quest>, key: String, open: SnapshotStateMap<QuestCategory, Boolean>) {
-    quests.filter(view.filter::accepts).sortedFor(view.sort).byCategory().forEach { (category, group) ->
-        val all = open[category] == true || group.size <= SHORT_SECTION + 1
-        item(key = "$key-title-$category") {
-            Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 20.dp, bottom = 4.dp).animateItem(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(tr(category.label), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                Text(group.size.toString(), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-        if (category == QuestCategory.COMPUTER) {
-            item(key = "$key-pc") {
-                Row(
-                    Modifier.animateItem().fillMaxWidth().padding(top = 6.dp, bottom = 4.dp).clip(RoundedCornerShape(14.dp))
-                        .background(MaterialTheme.colorScheme.surfaceContainer).clickable(role = Role.Button, onClick = view.onOpenPc).padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Icon(Icons.Outlined.DesktopWindows, contentDescription = null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(22.dp))
-                    Text(tr("Join here, then play on your PC"), style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                    Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-        }
-        questRows(view, if (all) group else group.take(SHORT_SECTION), key)
-        if (group.size > SHORT_SECTION + 1) {
-            item(key = "$key-more-$category") {
-                TextButton({ open[category] = !all }, Modifier.animateItem()) {
-                    Text(if (all) tr("Show less") else tr("Show all %s", group.size), color = MaterialTheme.colorScheme.secondary)
-                }
-            }
-        }
-    }
-}
-
 @Composable
-fun rememberOpenSections(): SnapshotStateMap<QuestCategory, Boolean> = remember { mutableStateMapOf() }
+fun rememberOpenSections(): MutableState<Set<QuestCategory>> = remember { mutableStateOf(emptySet()) }
 
-fun LazyListScope.questRows(view: QuestView, quests: List<Quest>, key: String) {
-    items(quests, key = { "$key-${it.id}" }) { quest ->
-        QuestRow(
-            quest, view.state.nitro, view.actions, Modifier.animateItem(),
-            selected = quest.id in view.selected, queued = view.queued(quest)
-        )
+/** [onSections] gets the groups that are shown in full. */
+fun LazyListScope.questEntries(view: QuestView, entries: List<QuestEntry>, key: String, open: Set<QuestCategory>, onSections: (Set<QuestCategory>) -> Unit) {
+    entries.forEach { entry ->
+        when (entry) {
+            is QuestEntry.Title -> item(key = "$key-title-${entry.category}") {
+                Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 14.dp, bottom = 8.dp).animateItem(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(tr(entry.category.label), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(entry.count.toString(), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            is QuestEntry.Card -> item(key = "$key-${entry.quest.id}") { QuestCard(entry.quest, view, Modifier.animateItem().padding(bottom = 14.dp)) }
+            is QuestEntry.More -> item(key = "$key-more-${entry.category}") {
+                TextButton({ onSections(if (entry.open) open - entry.category else open + entry.category) }, Modifier.animateItem()) {
+                    Text(if (entry.open) tr("Show less") else tr("Show all %s", entry.count), color = MaterialTheme.colorScheme.secondary, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
     }
 }
 
-/** Shown while quests are picked: what they give, how long they take, and the button that starts them. */
+/** Floats over the list while quests are picked: their rewards, what they add up to, and the one button that starts them. */
 @Composable
 fun StartBar(view: QuestView, modifier: Modifier = Modifier) {
-    val picked = view.picked
-    if (picked.isEmpty()) return
-    Column(
-        modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+    val scheme = MaterialTheme.colorScheme
+    var last by remember { mutableStateOf(view.picked) }
+    if (view.picked.isNotEmpty()) last = view.picked
+    AnimatedVisibility(
+        view.picked.isNotEmpty(), modifier,
+        enter = slideInVertically(tween(Motion.Medium, easing = Motion.EmphasizedDecel)) { it } + fadeIn(),
+        exit = slideOutVertically(tween(Motion.Short)) { it } + fadeOut(tween(Motion.Short))
     ) {
-        val orbs = picked.sumOf { it.orbsFor(view.state.nitro) }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(tr("%s selected", picked.size), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+        val shape = RoundedCornerShape(50)
+        val orbs = last.sumOf { it.orbsFor(view.state.nitro) }
+        Row(
+            Modifier.fillMaxWidth().clip(shape).background(scheme.surfaceContainerHigh).border(1.dp, scheme.surfaceContainerHighest, shape).padding(7.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy((-16).dp)) {
+                last.take(3).forEach { RewardArt(it, Modifier.size(42.dp).border(2.dp, scheme.surfaceContainerHigh, CircleShape).padding(2.dp).clip(CircleShape)) }
+            }
+            Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                Text(tr("%s selected", last.size), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1)
                 Text(
-                    listOfNotNull(if (orbs > 0) tr("%s Orbs", formatCount(orbs)) else null, tr("about %s", durationLabel(picked.sumOf { it.secondsLeft }))).joinToString(", "),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    listOfNotNull(if (orbs > 0) tr("%s Orbs", formatCount(orbs)) else null, durationLabel(last.sumOf { it.secondsLeft })).joinToString(", "),
+                    style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
             }
-            TextButton(view.desk::clear) { Text(tr("Clear"), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            IconButton(view.desk::clear) { Icon(Icons.Rounded.Close, contentDescription = tr("Clear"), tint = scheme.onSurfaceVariant) }
+            ActionButton({ view.desk.start(); view.onStarted() }, primary = true, icon = if (view.queue.isOpen) Icons.Rounded.Add else Icons.Rounded.PlayArrow, contentPadding = PaddingValues(horizontal = 18.dp)) {
+                Text(if (view.queue.isOpen) tr("Add") else tr("Start"), fontWeight = FontWeight.Bold, maxLines = 1)
+            }
         }
-        WideButton(if (view.queue.isOpen) tr("Add to the queue") else tr("Start")) { view.desk.start(); view.onStarted() }
     }
 }
 
@@ -241,7 +291,7 @@ private fun countdown(millis: Long): String {
 @Composable
 fun Notice(title: String, detail: String, modifier: Modifier = Modifier) {
     Column(
-        modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(16.dp),
+        modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {
         Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
@@ -249,44 +299,90 @@ fun Notice(title: String, detail: String, modifier: Modifier = Modifier) {
     }
 }
 
-/** The running queue as one card: the current quest, the time left for everything, and the controls. */
+/** The current quest as a large card with the controls of the queue. */
 @Composable
 fun QueueCard(view: QuestView, modifier: Modifier = Modifier) {
     val queue = view.queue
-    if (!queue.isOpen) return
-    val quests = view.state.quests
-    val item = queue.running ?: queue.waiting.firstOrNull()
-    val quest = quests.find { it.id == item?.id }
+    val quest = view.current ?: return
     val running = queue.phase == QueuePhase.RUNNING
-    Column(
-        modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.surfaceContainer).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        if (quest != null && item != null) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                QuestImage(quest.image, 60.dp)
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    RewardTitle(quest, view.state.nitro)
-                    Text(quest.subtitle(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    val value = maxOf(item.value, quest.progress)
-                    Text(
-                        tr("%s of %s", durationLabel(value), durationLabel(quest.target)),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+    val left = queue.waiting.size + if (queue.running != null) 1 else 0
+    var stopping by remember { mutableStateOf(false) }
+    if (stopping) {
+        ConfirmDialog(
+            title = tr("Stop the queue?"),
+            detail = tr("This empties the queue, %s left. What Discord already counted stays. To go on later, use Pause.", left),
+            confirm = tr("Stop"),
+            onConfirm = { stopping = false; view.desk.queue.stop() },
+            onDismiss = { stopping = false },
+            danger = true
+        )
+    }
+    val time = tr("%s of %s, %s left", elapsedLabel(view.currentValue), durationLabel(quest.target), durationLabel((quest.target - view.currentValue).coerceAtLeast(0.0)))
+    val line = listOfNotNull(if (running) time else "${tr("Paused")}. $time", queue.notice?.let { tr(it) }).joinToString("\n")
+    QuestCardFrame(quest, view.state.nitro, view.runningShare ?: 0f, line, modifier, coverHeight = 150.dp, onOpen = { view.actions.onOpen(quest) }) {
+        MainAction(if (running) tr("Pause") else tr("Resume"), if (running) Icons.Rounded.Pause else Icons.Rounded.PlayArrow) { if (running) view.desk.queue.pause() else view.desk.queue.resume() }
+        IconAction(Icons.Rounded.SkipNext, tr("Skip"), onClick = view.desk.queue::skip)
+        IconAction(Icons.Rounded.Stop, tr("Stop")) { stopping = true }
+    }
+}
+
+/** A quest that waits for its turn. */
+@Composable
+fun NextRow(quest: Quest, view: QuestView, modifier: Modifier = Modifier) {
+    var menu by remember { mutableStateOf(false) }
+    Column(modifier) {
+        Row(Modifier.fillMaxWidth().padding(start = 4.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            QuestPicture(quest.image, Modifier.size(54.dp).clip(RoundedCornerShape(15.dp)))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                RewardTitle(quest, view.state.nitro, orb = true)
+                Text(quest.subtitle(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("${tr("In the queue")}, ${tr("%s left", durationLabel(quest.secondsLeft))}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            }
+            Box {
+                IconButton({ menu = true }) { Icon(Icons.Rounded.MoreVert, contentDescription = tr("Options for %s", quest.subtitle()), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+                PopupMenu(menu, { menu = false }) {
+                    MenuItem(tr("Open on Discord"), Icons.AutoMirrored.Rounded.OpenInNew) { menu = false; view.actions.onOpen(quest) }
+                    MenuItem(tr("Remove from the queue"), Icons.Outlined.DeleteOutline) { menu = false; view.desk.queue.remove(quest.id) }
                 }
             }
-            LinearProgressIndicator(progress = { (maxOf(item.value, quest.progress) / quest.target).toFloat().coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
         }
-        Text(
-            listOf(if (running) tr("Running") else tr("Paused"), tr("%s left in the queue", queue.waiting.size + if (queue.running != null) 1 else 0), tr("about %s", durationLabel(queue.secondsLeft(quests)))).joinToString(", "),
-            style = MaterialTheme.typography.bodyMedium
-        )
-        queue.notice?.let { Text(tr(it), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PillButton({ if (running) view.desk.queue.pause() else view.desk.queue.resume() }, Modifier.weight(1f), primary = true) { Text(if (running) tr("Pause") else tr("Resume"), maxLines = 1) }
-            PillButton(view.desk.queue::skip) { Text(tr("Skip"), maxLines = 1) }
-            PillButton(view.desk.queue::stop) { Text(tr("Stop"), maxLines = 1) }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+    }
+}
+
+/** Discord's progress bar at the bottom of the screen. A tap unfolds what the quest asks for. */
+@Composable
+fun RunningBar(view: QuestView, modifier: Modifier = Modifier) {
+    val quest = view.current ?: return
+    val running = view.queue.phase == QueuePhase.RUNNING
+    val scheme = MaterialTheme.colorScheme
+    var open by rememberSaveable { mutableStateOf(false) }
+    val share = view.runningShare ?: 0f
+    val shape = RoundedCornerShape(16.dp)
+    Column(
+        modifier.fillMaxWidth().clip(shape).background(scheme.surfaceContainerHigh).border(1.dp, scheme.surfaceContainerHighest, shape)
+            .clickable(onClickLabel = if (open) tr("Show less") else tr("Show more")) { open = !open }.animateContentSize()
+    ) {
+        if (open) {
+            Text(
+                quest.expiresAt.takeIf { it > 0 }?.let { tr("Available until %s", dateLabel(it)) } ?: quest.subtitle(),
+                style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+            )
+            HorizontalDivider(color = scheme.surfaceContainerHighest)
         }
+        Row(Modifier.padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            RewardRing(quest, share, 48.dp)
+            Column(Modifier.weight(1f)) {
+                Text(tr("Quest %s% complete", (share * 100).toInt().coerceIn(0, 100)), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1)
+                Text(
+                    if (open) quest.goal(view.state.nitro) else if (running) quest.subtitle() else "${tr("Paused")}, ${quest.subtitle()}",
+                    style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, maxLines = if (open) 4 else 1, overflow = TextOverflow.Ellipsis
+                )
+            }
+            IconButton(onClick = { if (running) view.desk.queue.pause() else view.desk.queue.resume() }) {
+                Icon(if (running) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, contentDescription = if (running) tr("Pause") else tr("Resume"))
+            }
+        }
+        if (open) ActionButton(view.onStarted, Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 12.dp), icon = Icons.Rounded.VideoLibrary) { Text(tr("See the queue"), fontWeight = FontWeight.Bold) }
     }
 }
