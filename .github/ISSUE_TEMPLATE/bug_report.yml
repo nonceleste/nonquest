@@ -1,0 +1,32 @@
+name: Bug report
+description: Something in nonquest does not work
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Remove account names and messages from screenshots. Never share a password or token.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to repeat it
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: nonquest version
+      placeholder: 0.0.1-beta
+    validations:
+      required: true
+  - type: input
+    id: phone
+    attributes:
+      label: Phone and Android version
+    validations:
+      required: true

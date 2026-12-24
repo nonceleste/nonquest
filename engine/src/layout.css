@@ -1,0 +1,105 @@
+div:has(> div > nav[class*="guilds_"]) > div[class^="page_"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  border-radius: 0;
+}
+div:has(> nav[class*="guilds_"]) {
+  position: absolute !important;
+  inset: 0 auto 0 0;
+  z-index: 150;
+  display: grid !important;
+  grid-template: "guildsList channelsList" minmax(0, 1fr) / 72px minmax(0, 1fr) !important;
+  width: min(375px, calc(100vw - 18px)) !important;
+  background: var(--background-base-lowest, #000);
+  transform: translateX(-104%);
+  visibility: hidden;
+  transition: transform 0.28s cubic-bezier(0.05, 0.7, 0.1, 1), visibility 0s 0.28s;
+}
+html[data-nonquest-menu] div:has(> nav[class*="guilds_"]) {
+  transform: none;
+  visibility: visible;
+  transition-delay: 0s;
+}
+div:has(> div > nav[class*="guilds_"])::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 140;
+  background: rgb(0 0 0 / 60%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.28s;
+}
+html[data-nonquest-menu] div:has(> div > nav[class*="guilds_"])::after {
+  opacity: 1;
+  pointer-events: auto;
+}
+div[class*="sidebarResizeHandle_"] {
+  display: none;
+}
+#nonquest-entry {
+  display: flex;
+  justify-content: center;
+  width: 72px;
+  margin: 8px 0 0;
+  flex: none;
+}
+#nonquest-entry button {
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: #5b63ff;
+  display: grid;
+  place-items: center;
+  transition: transform 0.16s;
+}
+#nonquest-entry button:active {
+  transform: scale(0.9);
+}
+#nonquest-entry button:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  div:has(> nav[class*="guilds_"]),
+  div:has(> div > nav[class*="guilds_"])::after {
+    transition: none;
+  }
+}
+div[class*="carouselItems_"] > * {
+  flex: 0 0 100% !important;
+  width: 100% !important;
+  max-width: 100% !important;
+}
+article[class*="questTile_"] {
+  width: 100% !important;
+  min-width: 0 !important;
+}
+article[data-nonquest-quest] {
+  outline: 2px solid #6f76ff;
+  outline-offset: 3px;
+}
+article[data-nonquest-quest] button[class*="primary_"] {
+  animation: nonquest-press 1.4s ease-in-out infinite;
+}
+@keyframes nonquest-press {
+  0%, 100% { box-shadow: 0 0 0 0 rgb(111 118 255 / 90%); }
+  50% { box-shadow: 0 0 0 8px rgb(111 118 255 / 0%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  article[data-nonquest-quest] button[class*="primary_"] {
+    animation: none;
+    box-shadow: 0 0 0 3px #6f76ff;
+  }
+}
+html[data-nonquest-qr] [class*="mainLoginContainer_"] {
+  display: none !important;
+}
+html[data-nonquest-qr] [class*="qrLogin_"] {
+  display: flex !important;
+  width: 100% !important;
+  justify-content: center;
+}

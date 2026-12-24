@@ -1,0 +1,432 @@
+package com.nonquest.app.discord
+
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.content.MutableContextWrapper
+import android.graphics.Bitmap
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebStorage
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import androidx.webkit.Profile
+import androidx.webkit.ProfileStore
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import com.nonquest.app.BuildConfig
+import com.nonquest.app.accounts.Account
+import com.nonquest.app.accounts.AccountStore
+import com.nonquest.app.quests.visibleAt
+import com.nonquest.app.queue.QuestApi
+import java.util.UUID
+import kotlin.coroutines.resume
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
+
+enum class ClaimStep { FINDING, MARKED, PRESSED, MISSING }
+
+data class Claim(val id: String, val step: ClaimStep = ClaimStep.FINDING)
+
+class DiscordSession(private val app: Context, private val accounts: AccountStore) : QuestApi {
+    private val _state = MutableStateFlow(SessionState())
+    override val state: StateFlow<SessionState> = _state.asStateFlow()
+
+    private val _loading = MutableStateFlow(false)
+    val loading: StateFlow<Boolean> = _loading.asStateFlow()
+
+    private val active: Account get() = accounts.accounts.value.active
+
+    private val _panelRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val panelRequests: SharedFlow<Unit> = _panelRequests.asSharedFlow()
+
+    private val _claiming = MutableStateFlow<Claim?>(null)
+
+    /** The quest whose reward the user is claiming on Discord's page. */
+    val claiming: StateFlow<Claim?> = _claiming.asStateFlow()
+    private var questToShow: String? = null
+
+    private val pending = mutableMapOf<Int, CompletableDeferred<PageMessage.Reply>>()
+    private var requestCount = 0
+    private var crashedAt = -CRASH_PAUSE_MS
+    private var parking: FrameLayout? = null
+
+    private val engine by lazy { asset("engine.js") }
+    private val layout by lazy { asset("layout.js") }
+
+    private fun asset(name: String) = app.assets.open(name).bufferedReader().use { it.readText() }
+    private val _page = MutableStateFlow<WebView?>(null)
+    val page: StateFlow<WebView?> = _page.asStateFlow()
+
+    private val network = app.getSystemService(ConnectivityManager::class.java)
+    private var online = network.activeNetwork != null
+
+    // The page cannot tell: WebView always says it is online, and Discord then stops halfway without an error.
+    init {
+        network.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                online = true
+                if (_page.value != null && _state.value.problem != null && _state.value.phase in CONNECTING) open(_claiming.value?.let { questPage(it.id) } ?: DISCORD_HOME)
+            }
+
+            override fun onLost(network: Network) {
+                online = false
+                if (_state.value.phase in CONNECTING) _state.update { it.copy(problem = NO_CONNECTION) }
+            }
+        }, Handler(Looper.getMainLooper()))
+    }
+
+    fun resumeSavedSession() {
+        if (_page.value != null) return
+        removeDeletedProfiles()
+        if (active.signedIn) open()
+    }
+
+    fun open(url: String = DISCORD_HOME) {
+        require(isDiscordPage(url))
+        if (_state.value.phase != SessionPhase.SIGNED_IN) _state.update { it.copy(phase = SessionPhase.LOADING, problem = if (online) null else NO_CONNECTION) }
+        obtainPage()?.loadUrl(url)
+    }
+
+    /** Opens Discord's page at one quest and marks Discord's own button there. Only the user presses it. */
+    fun openQuest(id: String, claim: Boolean) {
+        require(id.all(Char::isDigit))
+        _claiming.value = if (claim) Claim(id) else null
+        if (_page.value?.url?.startsWith(QUEST_HOME) == true && !_loading.value) {
+            runOnDiscord("window.__nonquestLayout?.showQuest('$id')")
+        } else {
+            questToShow = id
+            open(questPage(id))
+        }
+    }
+
+    fun endClaim() {
+        _claiming.value = null
+        questToShow = null
+    }
+
+    /** Set while a queue runs, so quests go on with the screen off or another app in front. */
+    var keepPageRunning = false
+        set(value) {
+            field = value
+            (_page.value as? DiscordWebView)?.keepRunning = value
+        }
+
+    fun ensureOpen() {
+        if (_page.value?.url == null) open()
+    }
+
+    fun refresh() {
+        if (_page.value?.url == null || _state.value.phase != SessionPhase.SIGNED_IN) {
+            open()
+        } else {
+            _state.update { it.copy(refreshing = true) }
+            runEngine()
+        }
+    }
+
+    /** Rewards are claimed on Discord's page, so the list may be old when that page closes. */
+    fun refreshAfterPage() {
+        val fresh = System.currentTimeMillis() - (_state.value.syncedAt ?: 0) < FRESH_MS
+        if (_state.value.phase == SessionPhase.SIGNED_IN && !fresh) runEngine()
+    }
+
+    /** Called once per activity with an empty layout behind the app. Closed pages wait there, still in a window. */
+    fun useParking(parking: FrameLayout) {
+        this.parking = parking
+        _page.value?.takeIf { it.parent == null }?.let(::park)
+    }
+
+    fun dropParking(parking: FrameLayout) {
+        if (this.parking !== parking) return
+        _page.value?.takeIf { it.parent === parking }?.let { view ->
+            parking.removeView(view)
+            (view.context as MutableContextWrapper).baseContext = app
+        }
+        this.parking = null
+    }
+
+    fun attach(view: WebView, activity: Activity) {
+        (view.parent as? ViewGroup)?.removeView(view)
+        (view.context as MutableContextWrapper).baseContext = activity
+        // WebView reads the text size once. Discord's cards overlap when it grows much further.
+        view.settings.textZoom = (activity.resources.configuration.fontScale * 100).toInt().coerceAtMost(MAX_TEXT_ZOOM)
+    }
+
+    fun park(view: WebView) {
+        (view.parent as? ViewGroup)?.removeView(view)
+        val spot = parking
+        (view.context as MutableContextWrapper).baseContext = spot?.context ?: app
+        spot?.addView(view)
+    }
+
+    fun toggleMenu() = runOnDiscord("window.__nonquestLayout?.toggle()")
+
+    /** Swaps the password fields for the QR code that Discord hides on narrow screens. */
+    fun showQr(on: Boolean) = runOnDiscord("window.__nonquestLayout?.showQr($on)")
+
+    override suspend fun enroll(id: String) = request("enroll", id)
+
+    override suspend fun watch(id: String, timestamp: Int) = request("watch", id, "{timestamp:$timestamp}")
+
+    override suspend fun reload() {
+        val before = _state.value.syncedAt
+        runEngine()
+        withTimeoutOrNull(RELOAD_MS) { _state.first { it.syncedAt != before || it.problem != null } }
+    }
+
+    fun limitEnrolling(until: Long) = _state.update { it.copy(enrollBlockedUntil = maxOf(it.enrollBlockedUntil, until)) }
+
+    /** The page may be loading, so a request waits until the engine takes it. Status 0 means nothing answered. */
+    private suspend fun request(name: String, id: String, args: String = "{}"): PageMessage.Reply {
+        require(id.all(Char::isDigit))
+        val number = ++requestCount
+        val answer = CompletableDeferred<PageMessage.Reply>()
+        pending[number] = answer
+        try {
+            return withTimeoutOrNull(REQUEST_MS) {
+                while (!ask("window.__nonquestEngine?.call($number,'$name','$id',$args)")) delay(READY_POLL_MS)
+                answer.await()
+            } ?: PageMessage.Reply(number, 0)
+        } finally {
+            pending.remove(number)
+        }
+    }
+
+    private suspend fun ask(script: String): Boolean {
+        val view = _page.value?.takeIf { isDiscordPage(it.url) } ?: return false
+        return suspendCancellableCoroutine { waiting ->
+            view.evaluateJavascript(script) { if (waiting.isActive) waiting.resume(it == "true") }
+        }
+    }
+
+    val supportsProfiles: Boolean get() = WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
+
+    fun addAccount(name: String) {
+        check(supportsProfiles)
+        closePage()
+        accounts.change { add("p_" + UUID.randomUUID().toString().replace("-", ""), name) }
+        _state.value = SessionState()
+    }
+
+    fun switchTo(id: String) {
+        if (id == accounts.accounts.value.activeId) return
+        closePage()
+        accounts.change { activate(id) }
+        _state.value = SessionState()
+        resumeSavedSession()
+    }
+
+    fun signOut() {
+        closePage()
+        wipe(active.id)
+        accounts.change { update(active.id) { Account(it.id, it.name) } }
+        _state.value = SessionState(phase = SessionPhase.SIGNED_OUT)
+    }
+
+    fun delete(id: String) {
+        val wasActive = id == active.id
+        if (accounts.accounts.value.list.size < 2) return
+        if (wasActive) closePage()
+        wipe(id)
+        accounts.change { remove(id) }
+        if (wasActive) {
+            _state.value = SessionState()
+            resumeSavedSession()
+        }
+    }
+
+    private fun wipe(id: String) {
+        val cookies: CookieManager
+        if (supportsProfiles) {
+            val profile = ProfileStore.getInstance().getOrCreateProfile(id)
+            profile.webStorage.deleteAllData()
+            cookies = profile.cookieManager
+        } else {
+            WebStorage.getInstance().deleteAllData()
+            cookies = CookieManager.getInstance()
+        }
+        cookies.removeAllCookies { cookies.flush() }
+    }
+
+    /** WebView refuses to delete a profile it has already opened, so the leftover files go at the next start. */
+    private fun removeDeletedProfiles() {
+        val pending = accounts.accounts.value.pendingDelete
+        if (pending.isEmpty() || !supportsProfiles) return
+        val gone = pending.filter { id ->
+            id == Profile.DEFAULT_PROFILE_NAME || runCatching { ProfileStore.getInstance().deleteProfile(id) }.isSuccess
+        }
+        accounts.change { copy(pendingDelete = pendingDelete - gone.toSet()) }
+    }
+
+    private fun closePage() {
+        endClaim()
+        _page.value?.run {
+            stopLoading()
+            (parent as? ViewGroup)?.removeView(this)
+            destroy()
+        }
+        _page.value = null
+        _loading.value = false
+    }
+
+    private fun runEngine() = runOnDiscord(engine)
+
+    private fun runOnDiscord(script: String) {
+        _page.value?.takeIf { isDiscordPage(it.url) }?.evaluateJavascript(script, null)
+    }
+
+    private fun receive(message: PageMessage) {
+        if (message is PageMessage.Reply) {
+            pending[message.request]?.complete(message)
+            return
+        }
+        if (message == PageMessage.OpenPanel) {
+            _panelRequests.tryEmit(Unit)
+            return
+        }
+        if (message is PageMessage.Claim) {
+            val step = ClaimStep.entries.find { it.name.equals(message.step, ignoreCase = true) } ?: return
+            _claiming.update { if (it?.id == message.id) it.copy(step = step) else it }
+            return
+        }
+        if (!online && message is PageMessage.Session && message.state == "unsupported") return
+        val next = _state.value.reduce(message, System.currentTimeMillis())
+        if (next.phase == SessionPhase.SIGNED_IN) {
+            accounts.change { update(active.id) { it.copy(signedIn = true, userName = next.userName, avatar = next.avatar, decoration = next.decoration, lastSyncedAt = next.syncedAt ?: it.lastSyncedAt) } }
+            if (message is PageMessage.Quests) {
+                val shown = next.quests.visibleAt(System.currentTimeMillis())
+                accounts.change { update(active.id) { it.copy(readyQuests = shown.count { quest -> quest.readyToClaim }, openQuests = shown.count { quest -> !quest.completed }) } }
+            }
+        }
+        if (next.phase == SessionPhase.SIGNED_OUT) accounts.change { update(active.id) { it.copy(signedIn = false) } }
+        _state.value = next
+    }
+
+    private fun obtainPage(): WebView? {
+        _page.value?.let { return it }
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            _state.value = SessionState(SessionPhase.UNSUPPORTED, problem = "Update Android System WebView, then open nonquest again.")
+            return null
+        }
+        return createPage().also {
+            _page.value = it
+            park(it)
+        }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun createPage(): WebView {
+        WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
+        return DiscordWebView(MutableContextWrapper(app)).apply {
+            keepRunning = keepPageRunning
+            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            val cookies = if (supportsProfiles) {
+                WebViewCompat.setProfile(this, active.id)
+                WebViewCompat.getProfile(this).cookieManager
+            } else {
+                CookieManager.getInstance()
+            }
+            cookies.setAcceptThirdPartyCookies(this, true)
+            settings.apply {
+                javaScriptEnabled = true
+                domStorageEnabled = true
+                allowFileAccess = false
+                allowContentAccess = false
+                useWideViewPort = true
+                userAgentString = desktopSiteAgent(WebSettings.getDefaultUserAgent(app))
+            }
+            WebViewCompat.addWebMessageListener(this, "nonquestBridge", setOf(DISCORD_ORIGIN)) { _, message, _, isMainFrame, _ ->
+                if (isMainFrame) PageMessage.parse(message.data)?.let(::receive)
+            }
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                WebViewCompat.addDocumentStartJavaScript(this, layout, setOf(DISCORD_ORIGIN))
+            }
+            webViewClient = Client()
+            webChromeClient = PlainPosters
+        }
+    }
+
+    private inner class Client : WebViewClient() {
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+            if (!request.isForMainFrame || isDiscordPage(request.url.toString())) return false
+            if (request.url.scheme == "https" && request.hasGesture()) openInBrowser(view, request.url)
+            return true
+        }
+
+        override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+            _loading.value = true
+            // Reloading during a claim brings the page back without the mark.
+            _claiming.update { it?.copy(step = ClaimStep.FINDING) }
+        }
+
+        override fun onPageFinished(view: WebView, url: String?) {
+            _loading.value = false
+            runOnDiscord(layout)
+            (questToShow ?: _claiming.value?.id)?.let { runOnDiscord("window.__nonquestLayout?.showQuest('$it')") }
+            questToShow = null
+            runEngine()
+        }
+
+        override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+            if (request.isForMainFrame) {
+                _state.update { it.copy(phase = SessionPhase.IDLE, problem = NO_CONNECTION) }
+            }
+        }
+
+        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+            closePage()
+            _state.update { it.copy(phase = SessionPhase.IDLE, problem = "Android closed the Discord page to free memory. Open it again.") }
+            // A page that crashes right after it opened would only crash again.
+            val now = SystemClock.elapsedRealtime()
+            if (keepPageRunning && now - crashedAt > CRASH_PAUSE_MS) open()
+            crashedAt = now
+            return true
+        }
+
+        private fun openInBrowser(view: WebView, url: Uri) {
+            val intent = Intent(Intent.ACTION_VIEW, url).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            runCatching { view.context.startActivity(intent) }
+        }
+    }
+
+    /** Android puts a grey play button on every video that has not started, also on Discord's loading animation. */
+    private object PlainPosters : WebChromeClient() {
+        private val clear = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+        override fun getDefaultVideoPoster(): Bitmap = clear
+    }
+
+    private companion object {
+        const val NO_CONNECTION = "Discord did not load. Check your connection."
+        val CONNECTING = setOf(SessionPhase.IDLE, SessionPhase.LOADING, SessionPhase.UNSUPPORTED)
+        const val CRASH_PAUSE_MS = 60_000L
+        const val REQUEST_MS = 60_000L
+        const val RELOAD_MS = 20_000L
+        const val READY_POLL_MS = 1_000L
+        const val FRESH_MS = 5_000L
+        const val MAX_TEXT_ZOOM = 130
+    }
+}

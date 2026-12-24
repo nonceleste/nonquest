@@ -1,0 +1,225 @@
+package com.nonquest.app
+
+import com.nonquest.app.discord.PageMessage.Reply
+import com.nonquest.app.discord.SessionPhase
+import com.nonquest.app.discord.SessionState
+import com.nonquest.app.queue.ItemStatus
+import com.nonquest.app.queue.QuestApi
+import com.nonquest.app.queue.QuestQueue
+import com.nonquest.app.queue.QueuePhase
+import com.nonquest.app.queue.QueueState
+import com.nonquest.app.quests.Quest
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class QuestQueueTest {
+    private class FakeDiscord(private val scope: TestScope, quests: List<Quest>) : QuestApi {
+        override val state = MutableStateFlow(SessionState(SessionPhase.SIGNED_IN, quests = quests))
+        val calls = mutableListOf<String>()
+        var enrollReply = Reply(0, 200)
+        var watchReply: (Int) -> Reply? = { null }
+
+        private fun change(id: String, block: (Quest) -> Quest) = state.update { s -> s.copy(quests = s.quests.map { if (it.id == id) block(it) else it }) }
+
+        override suspend fun enroll(id: String): Reply {
+            calls += "enroll $id"
+            if (enrollReply.ok) change(id) { it.copy(enrolled = true) }
+            return enrollReply
+        }
+
+        override suspend fun watch(id: String, timestamp: Int): Reply {
+            calls += "watch $id $timestamp @${scope.currentTime / 1000}"
+            watchReply(timestamp)?.let { return it }
+            val done = timestamp >= state.value.quests.first { it.id == id }.target
+            change(id) { it.copy(progress = timestamp.toDouble(), completed = done) }
+            return Reply(0, 200, value = timestamp.toDouble(), completed = done)
+        }
+
+        var onReload: () -> Unit = {}
+        override suspend fun reload() = onReload()
+    }
+
+    private fun watch(id: String, enrolled: Boolean = true) = Quest(id, id, task = "WATCH_VIDEO", target = 12.0, enrolled = enrolled)
+
+    private fun TestScope.queue(api: FakeDiscord) = QuestQueue(api, this, { currentTime }, {}).also { queue ->
+        queue.enrollLimit = { until -> api.state.update { it.copy(enrollBlockedUntil = until) } }
+    }
+
+    @Test
+    fun joinsThenWatchesInRealTime() = runTest {
+        val api = FakeDiscord(this, listOf(watch("new", enrolled = false), watch("joined")))
+        val queue = queue(api)
+        queue.start(listOf("new", "joined"))
+        advanceUntilIdle()
+        assertEquals(
+            listOf("watch joined 5 @5", "watch joined 10 @10", "watch joined 12 @12", "enroll new", "watch new 5 @17", "watch new 10 @22", "watch new 12 @24"),
+            api.calls
+        )
+        assertTrue(queue.state.value.items.all { it.status == ItemStatus.DONE })
+        assertEquals(QueuePhase.IDLE, queue.state.value.phase)
+    }
+
+    @Test
+    fun anEnrollLimitLetsJoinedQuestsRunAndKeepsTheRestWaiting() = runTest {
+        val api = FakeDiscord(this, listOf(watch("new", enrolled = false), watch("joined")))
+        api.enrollReply = Reply(0, 429, retryAfter = 5000)
+        val queue = queue(api)
+        queue.start(listOf("new", "joined"))
+        advanceUntilIdle()
+        assertEquals(1, api.calls.count { it == "enroll new" })
+        val items = queue.state.value.items.associate { it.id to it.status }
+        assertEquals(ItemStatus.DONE, items["joined"])
+        assertEquals(ItemStatus.WAITING, items["new"])
+        assertEquals(QueuePhase.PAUSED, queue.state.value.phase)
+        assertTrue(queue.state.value.notice!!.contains("limits"))
+    }
+
+    @Test
+    fun pausingStopsRequestsAndResumingNeverRunsTwoLoops() = runTest {
+        val api = FakeDiscord(this, listOf(watch("w").copy(target = 40.0)))
+        val queue = queue(api)
+        queue.start(listOf("w"))
+        advanceTimeBy(11_000)
+        queue.pause()
+        val sent = api.calls.size
+        advanceTimeBy(60_000)
+        assertEquals(sent, api.calls.size)
+        repeat(3) { queue.resume() }
+        advanceUntilIdle()
+        val stamps = api.calls.map { it.split(" ")[2].toInt() }
+        assertEquals(stamps.distinct(), stamps)
+        assertEquals(40, stamps.last())
+    }
+
+    @Test
+    fun givesUpWithAReason() = runTest {
+        val api = FakeDiscord(this, listOf(watch("w")))
+        api.watchReply = { Reply(0, 400, message = "Invalid progress") }
+        val queue = queue(api)
+        queue.start(listOf("w"))
+        advanceUntilIdle()
+        assertEquals("Invalid progress", queue.state.value.items.single().reason)
+        assertEquals(4, api.calls.count { it.startsWith("watch") })
+    }
+
+    @Test
+    fun aLostConnectionIsWaitedOutAndNeverFailsAQuest() = runTest {
+        val api = FakeDiscord(this, listOf(watch("a"), watch("b")))
+        api.watchReply = { if (currentTime in 6_000L..120_000L) Reply(0, 0) else null }
+        val queue = queue(api)
+        queue.start(listOf("a", "b"))
+        advanceUntilIdle()
+        assertTrue(queue.state.value.items.all { it.status == ItemStatus.DONE })
+
+        val dead = FakeDiscord(this, listOf(watch("a"), watch("b")))
+        dead.watchReply = { Reply(0, 0) }
+        val stopped = queue(dead)
+        stopped.start(listOf("a", "b"))
+        advanceUntilIdle()
+        assertEquals(QueuePhase.PAUSED, stopped.state.value.phase)
+        assertEquals(listOf("a", "b"), stopped.state.value.waiting.map { it.id })
+        assertTrue(stopped.state.value.notice!!.contains("connection"))
+    }
+
+    @Test
+    fun aFailedQuestCanStartAgainAndOneFinishedElsewhereIsDropped() = runTest {
+        val api = FakeDiscord(this, listOf(watch("a"), watch("b")))
+        api.watchReply = { Reply(0, 400, message = "Invalid progress") }
+        val queue = queue(api)
+        queue.start(listOf("a"))
+        advanceUntilIdle()
+        assertEquals(1, queue.state.value.failed)
+        api.watchReply = { null }
+        queue.start(listOf("a", "b"))
+        api.state.update { s -> s.copy(quests = s.quests.map { if (it.id == "b") it.copy(completed = true) else it }) }
+        advanceUntilIdle()
+        assertEquals(listOf("a" to ItemStatus.DONE), queue.state.value.items.map { it.id to it.status })
+        assertEquals(QueuePhase.IDLE, queue.state.value.phase)
+    }
+
+    @Test
+    fun addingDuringARunKeepsTheRunningQuestAndItsProgress() = runTest {
+        val api = FakeDiscord(this, listOf(watch("a").copy(target = 40.0), watch("b").copy(target = 60.0)))
+        api.watchReply = { at -> if (at < 40) Reply(0, 200, value = at.toDouble()) else null }
+        val queue = queue(api)
+        queue.start(listOf("a"))
+        advanceTimeBy(11_000)
+        queue.start(listOf("b"))
+        advanceUntilIdle()
+        assertEquals(mapOf("a" to ItemStatus.DONE, "b" to ItemStatus.DONE), queue.state.value.items.associate { it.id to it.status })
+        val stamps = api.calls.filter { it.startsWith("watch a") }.map { it.split(" ")[2].toInt() }
+        assertEquals(listOf(5, 10, 15, 20, 25, 30, 35, 40), stamps)
+    }
+
+    @Test
+    fun aRefusedSignInStopsTheQueueInsteadOfFailingEveryQuest() = runTest {
+        val api = FakeDiscord(this, listOf(watch("a"), watch("b")))
+        api.watchReply = { Reply(0, 401) }
+        val queue = queue(api)
+        queue.start(listOf("a", "b"))
+        advanceUntilIdle()
+        assertEquals(QuestQueue.SIGN_IN_NOTICE, queue.state.value.notice)
+        assertEquals(2, queue.state.value.waiting.size)
+    }
+
+    @Test
+    fun signingOutPausesInsteadOfBlamingTheConnection() = runTest {
+        val api = FakeDiscord(this, emptyList())
+        api.state.value = SessionState(SessionPhase.SIGNED_OUT)
+        val queue = queue(api).apply { restore(QueueState().add(listOf("a")).copy(phase = QueuePhase.PAUSED)); resume() }
+        advanceUntilIdle()
+        assertEquals(QuestQueue.SIGN_IN_NOTICE, queue.state.value.notice)
+        assertEquals(1, queue.state.value.waiting.size)
+    }
+
+    @Test
+    fun resumingBeforeTheListLoadsKeepsTheQueue() = runTest {
+        val quest = watch("a")
+        val saved = QueueState().add(listOf("a")).copy(phase = QueuePhase.PAUSED)
+        val offline = FakeDiscord(this, emptyList())
+        val waiting = queue(offline).apply { restore(saved); resume() }
+        advanceUntilIdle()
+        assertEquals(QueuePhase.PAUSED, waiting.state.value.phase)
+        assertEquals(listOf("a"), waiting.state.value.waiting.map { it.id })
+
+        val late = FakeDiscord(this, emptyList())
+        late.onReload = { if (late.state.value.quests.isEmpty()) late.state.value = late.state.value.copy(quests = listOf(quest)) }
+        val loaded = queue(late).apply { restore(saved); resume() }
+        advanceUntilIdle()
+        assertEquals(ItemStatus.DONE, loaded.state.value.items.single().status)
+    }
+
+    @Test
+    fun skippingMovesOnAndUnsupportedQuestsNeverStart() = runTest {
+        val api = FakeDiscord(this, listOf(watch("a").copy(target = 40.0), watch("b").copy(target = 50.0), Quest("x", "x", task = "PLAY_ON_DESKTOP", target = 9.0)))
+        val queue = queue(api)
+        queue.start(listOf("x"))
+        assertEquals(QueuePhase.IDLE, queue.state.value.phase)
+        queue.start(listOf("a", "b", "b"))
+        advanceTimeBy(6_000)
+        queue.skip()
+        advanceUntilIdle()
+        assertEquals(listOf("b"), queue.state.value.items.map { it.id })
+        assertNull(queue.state.value.notice)
+    }
+
+    @Test
+    fun aRestoredQueueWaitsForTheUser() {
+        val saved = QueueState().add(listOf("a", "b")).copy(phase = QueuePhase.RUNNING).update("a") { it.copy(status = ItemStatus.RUNNING, value = 9.0) }
+        val restored = saved.restored()
+        assertEquals(QueuePhase.PAUSED, restored.phase)
+        assertEquals(2, restored.waiting.size)
+        assertEquals(QueueState(), QueueState(items = restored.items, phase = QueuePhase.IDLE).restored())
+    }
+}

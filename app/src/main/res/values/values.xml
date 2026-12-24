@@ -1,0 +1,10 @@
+<resources>
+    <color name="brand">#5b63ff</color>
+    <string name="app_name">nonquest</string>
+    <style name="Theme.Nonquest" parent="android:Theme.Material.NoActionBar" />
+    <style name="Theme.Nonquest.Starting" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/brand</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
+        <item name="postSplashScreenTheme">@style/Theme.Nonquest</item>
+    </style>
+</resources>
