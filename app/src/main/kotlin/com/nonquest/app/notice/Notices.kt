@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.SystemClock
+import android.provider.Settings
 import android.view.View
 import android.widget.RemoteViews
 import androidx.annotation.ColorRes
@@ -23,11 +24,18 @@ enum class Destination { HOME, REWARDS, QUEUE }
 enum class Channel(val id: String, val label: String, val importance: Int) {
     PROGRESS("queue", "Queue progress", NotificationManager.IMPORTANCE_LOW),
     QUEUE("queue_done", "Queue finished", NotificationManager.IMPORTANCE_DEFAULT),
-    REWARDS("rewards", "Reward reminders", NotificationManager.IMPORTANCE_DEFAULT)
+    REWARDS("rewards", "Reward reminders", NotificationManager.IMPORTANCE_DEFAULT),
+    STATUS("status", "Discord status", NotificationManager.IMPORTANCE_LOW)
 }
 
 class Notices(private val context: Context) {
     private val manager = context.getSystemService(NotificationManager::class.java)
+
+    val allowed: Boolean get() = manager.areNotificationsEnabled()
+
+    fun openSettings() = context.startActivity(
+        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    )
 
     fun createChannels() = manager.createNotificationChannels(Channel.entries.map { NotificationChannel(it.id, tr(it.label), it.importance) })
 
@@ -72,5 +80,6 @@ class Notices(private val context: Context) {
 
         /** Finished quests and reminders share a place. Android stacks two notifications, and a tap on the stack leads nowhere. */
         const val REWARDS_ID = 3
+        const val STATUS_ID = 4
     }
 }

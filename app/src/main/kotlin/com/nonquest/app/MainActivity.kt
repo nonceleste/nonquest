@@ -70,7 +70,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
             PuddleThemeHost(dark, onStatusBarTheme = { barsDark = it }) {
-                AppNavigation(app.session, app.accounts, app.prefs, app.desk, app.updater, app.request, splashGone, introDone, onWordmarkPlaced = { wordmark = it })
+                AppNavigation(app.session, app.accounts, app.prefs, app.desk, app.status, app.updater, app.notices, app.request, splashGone, introDone, onWordmarkPlaced = { wordmark = it })
                 if (!introDone) LaunchIntro(splashGone, wordmark, onFinished = { introDone = true })
             }
         }

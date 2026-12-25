@@ -3,7 +3,7 @@ package com.nonquest.app.queue
 import com.nonquest.app.quests.Quest
 import kotlinx.serialization.Serializable
 
-enum class ItemStatus { WAITING, RUNNING, DONE, FAILED }
+enum class ItemStatus { WAITING, JOINING, RUNNING, DONE, FAILED }
 
 enum class QueuePhase { IDLE, RUNNING, PAUSED }
 
@@ -12,14 +12,15 @@ data class QueueItem(val id: String, val status: ItemStatus = ItemStatus.WAITING
 
 /** [resumeAt] is when Discord's join limit ends. The queue goes on by itself then, and only then. */
 @Serializable
-data class QueueState(val items: List<QueueItem> = emptyList(), val phase: QueuePhase = QueuePhase.IDLE, val notice: String? = null, val resumeAt: Long = 0) {
+data class QueueState(val items: List<QueueItem> = emptyList(), val phase: QueuePhase = QueuePhase.IDLE, val notice: String? = null, val resumeAt: Long = 0, val userId: String = "") {
     val running: QueueItem? get() = items.find { it.status == ItemStatus.RUNNING }
-    val waiting: List<QueueItem> get() = items.filter { it.status == ItemStatus.WAITING }
+    val joining: QueueItem? get() = items.find { it.status == ItemStatus.JOINING }
+    val waiting: List<QueueItem> get() = items.filter { it.status == ItemStatus.WAITING || it.status == ItemStatus.JOINING }
     val done: Int get() = items.count { it.status == ItemStatus.DONE }
     val failed: Int get() = items.count { it.status == ItemStatus.FAILED }
     val isOpen: Boolean get() = phase != QueuePhase.IDLE
 
-    fun holds(id: String): Boolean = isOpen && items.any { it.id == id && (it.status == ItemStatus.WAITING || it.status == ItemStatus.RUNNING) }
+    fun holds(id: String): Boolean = isOpen && (id == running?.id || waiting.any { it.id == id })
 
     fun add(ids: List<String>): QueueState {
         val fresh = ids.distinct().filterNot(::holds)
@@ -30,19 +31,30 @@ data class QueueState(val items: List<QueueItem> = emptyList(), val phase: Queue
 
     /** After a restart nothing runs by itself: the interrupted quest waits, and the user resumes. */
     fun restored(): QueueState = if (!isOpen) QueueState() else copy(
-        phase = if (items.any { it.status == ItemStatus.RUNNING || it.status == ItemStatus.WAITING }) QueuePhase.PAUSED else QueuePhase.IDLE,
-        items = items.map { if (it.status == ItemStatus.RUNNING) it.copy(status = ItemStatus.WAITING) else it }
+        phase = if (running != null || waiting.isNotEmpty()) QueuePhase.PAUSED else QueuePhase.IDLE,
+        items = items.map { if (it.status == ItemStatus.RUNNING || it.status == ItemStatus.JOINING) it.copy(status = ItemStatus.WAITING) else it }
     )
 
-    /** Quests already joined come before ones Discord may still refuse, and shorter ones finish first. */
-    fun next(quests: List<Quest>, enrollBlocked: Boolean): Quest? = inOrder(quests).firstOrNull { it.enrolled || !enrollBlocked }
+    /** Only a joined quest can run. Shorter ones finish first. */
+    fun next(quests: List<Quest>): Quest? = inOrder(quests).firstOrNull { it.enrolled }
+
+    /** The quests Discord still has to accept. */
+    fun unjoined(quests: List<Quest>): List<Quest> = inOrder(quests).filter { !it.enrolled }
+
+    /** Whether the queue is joining quests now, also in the short gaps between two of them. */
+    fun isJoining(quests: List<Quest>, enrollBlocked: Boolean): Boolean = phase == QueuePhase.RUNNING && running == null && !enrollBlocked && unjoined(quests).isNotEmpty()
+
+    /** How many quests of this queue are joined, and how many there are. */
+    fun joined(quests: List<Quest>): Pair<Int, Int> {
+        val total = items.count { it.status != ItemStatus.FAILED }
+        return total - unjoined(quests).size to total
+    }
 
     /** The waiting quests as they will run. */
     fun inOrder(quests: List<Quest>): List<Quest> = waiting
         .mapNotNull { item -> quests.find { it.id == item.id && !it.completed } }
         .sortedWith(compareBy({ !it.enrolled }, { it.secondsLeft }))
 
-    fun secondsLeft(quests: List<Quest>): Double = items
-        .filter { it.status == ItemStatus.WAITING || it.status == ItemStatus.RUNNING }
+    fun secondsLeft(quests: List<Quest>): Double = (waiting + listOfNotNull(running))
         .sumOf { item -> quests.find { it.id == item.id }?.let { (it.target - maxOf(it.progress, item.value)).coerceAtLeast(0.0) } ?: 0.0 }
 }

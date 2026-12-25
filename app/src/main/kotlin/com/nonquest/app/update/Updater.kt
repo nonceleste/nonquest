@@ -49,15 +49,19 @@ class Updater(private val app: Context, private val prefs: AppPrefs, private val
         if (System.currentTimeMillis() - prefs.updateCheckedAt >= DAY_MS) check(quiet = true)
     }
 
-    fun check(quiet: Boolean = false) = run(UpdateState(UpdateStep.CHECKING), quiet) {
+    fun check(quiet: Boolean = false) = run(_state.value.copy(step = UpdateStep.CHECKING, notice = null, problem = null), quiet) {
         val release = withContext(Dispatchers.IO) { fetchNewest() }
         prefs.updateCheckedAt = System.currentTimeMillis()
         val newer = release?.takeIf { isNewerVersion(it.tag, BuildConfig.VERSION_NAME) }
-        _state.value = UpdateState(
-            release = newer,
-            upToDate = release != null && newer == null,
-            notice = if (release == null && !quiet) tr("The first release is not out yet.") else null
-        )
+        val sameRelease = newer != null && newer == _state.value.release
+        _state.update {
+            it.copy(
+                release = newer,
+                file = if (sameRelease) it.file else null,
+                upToDate = release != null && newer == null,
+                notice = if (release == null && !quiet) tr("The first release is not out yet.") else null
+            )
+        }
     }
 
     fun download(activity: Context) {

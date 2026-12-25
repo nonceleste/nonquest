@@ -229,7 +229,7 @@ fun QuestCard(quest: Quest, view: QuestView, modifier: Modifier = Modifier) {
     val runnable = quest.canRun && (queued == null || queued.status == ItemStatus.FAILED)
     val picked = quest.id in view.selected
     val share = maxOf(quest.fraction, queued?.takeIf { quest.target > 0 }?.let { (it.value / quest.target).toFloat() } ?: 0f)
-    QuestCardFrame(quest, view.state.nitro, share, queued?.label() ?: quest.statusLine(view.state.nitro), modifier, picked = picked && runnable, onOpen = { actions.onOpen(quest) }) {
+    QuestCardFrame(quest, view.state.nitro, share, queued?.label(quest) ?: quest.statusLine(view.state.nitro), modifier, picked = picked && runnable, onOpen = { actions.onOpen(quest) }) {
         when {
             quest.readyToClaim -> MainAction(tr("Claim"), Icons.Rounded.Redeem) { actions.onClaim(quest) }
             quest.claimed -> MainAction(tr("See the reward"), Icons.Rounded.Redeem, primary = false) { actions.onOpen(quest) }
@@ -246,13 +246,14 @@ fun QuestCard(quest: Quest, view: QuestView, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun RowScope.MainAction(label: String, icon: ImageVector, primary: Boolean = true, onClick: () -> Unit) =
-    ActionButton(onClick, Modifier.weight(1f), primary = primary, icon = icon, contentPadding = PaddingValues(horizontal = 12.dp)) {
+fun RowScope.MainAction(label: String, icon: ImageVector, primary: Boolean = true, enabled: Boolean = true, onClick: () -> Unit) =
+    ActionButton(onClick, Modifier.weight(1f), primary = primary, enabled = enabled, icon = icon, contentPadding = PaddingValues(horizontal = 12.dp)) {
         Text(label, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 
-private fun QueueItem.label(): String = when (status) {
-    ItemStatus.WAITING -> tr("In the queue")
+private fun QueueItem.label(quest: Quest): String = when (status) {
+    ItemStatus.WAITING -> if (quest.enrolled) tr("In the queue") else tr("Waiting to join")
+    ItemStatus.JOINING -> tr("Joining")
     ItemStatus.RUNNING -> tr("Running now")
     ItemStatus.DONE -> tr("Finished")
     ItemStatus.FAILED -> tr(reason ?: tr("Did not finish"))

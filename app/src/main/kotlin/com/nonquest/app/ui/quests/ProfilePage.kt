@@ -74,6 +74,7 @@ import com.nonquest.app.discord.SessionState
 import com.nonquest.app.i18n.tr
 import com.nonquest.app.quests.Quest
 import com.nonquest.app.quests.title
+import com.nonquest.app.status.StatusDesk
 import com.nonquest.app.ui.common.ActionButton
 import com.nonquest.app.ui.common.BackToTop
 import com.nonquest.app.ui.common.GuideTarget
@@ -84,6 +85,7 @@ import com.nonquest.app.ui.common.barSpace
 import com.nonquest.app.ui.common.discordIcon
 import com.nonquest.app.ui.common.guideTarget
 import com.nonquest.app.ui.common.pressClickable
+import com.nonquest.app.ui.status.StatusCard
 import kotlinx.coroutines.delay
 
 class AccountActions(
@@ -108,7 +110,7 @@ private enum class Shelf(val label: String) {
 
 /** The page of the active account, laid out like a profile on Discord, with its quests as a grid of pictures. */
 @Composable
-fun ProfilePage(account: Account, state: SessionState, view: QuestView, canDelete: Boolean, actions: AccountActions, onBack: () -> Unit, onOpenQuests: (Quest?) -> Unit) {
+fun ProfilePage(account: Account, state: SessionState, view: QuestView, status: StatusDesk, canDelete: Boolean, actions: AccountActions, onBack: () -> Unit, onOpenQuests: (Quest?) -> Unit, onOpenStatus: () -> Unit) {
     val quests = rememberVisibleQuests(state)
     var shelf by rememberSaveable(account.id) { mutableStateOf(Shelf.TODO) }
     val loaded = state.phase == SessionPhase.SIGNED_IN && state.syncedAt != null
@@ -129,9 +131,10 @@ fun ProfilePage(account: Account, state: SessionState, view: QuestView, canDelet
                     Text(account.who(true, state), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
+            if (account.signedIn && status.available) item(key = "status") { StatusCard(status, onOpenStatus, Modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp)) }
             if (loaded && state.orbs >= 0) item(key = "wallet") { OrbWallet(tr("Orb balance"), state.orbs, quests.waitingOrbs(state.nitro), Modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp)) }
             if (!account.signedIn && state.phase != SessionPhase.LOADING) item(key = "welcome") { SignInChoices(actions) }
-            item(key = "limits") { DiscordLimits(state, Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp)) }
+            item(key = "limits") { SuspensionNotice(state, Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp)) }
             item(key = "state") { Trouble(state, actions.onRefresh) }
             if (loaded) {
                 item(key = "shelves") { Shelves(shelf, { kind -> quests.count(kind::holds) }) { shelf = it } }

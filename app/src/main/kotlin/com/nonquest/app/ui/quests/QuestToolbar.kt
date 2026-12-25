@@ -2,7 +2,6 @@ package com.nonquest.app.ui.quests
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -10,11 +9,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Checklist
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -31,10 +32,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.nonquest.app.i18n.tr
 import com.nonquest.app.quests.QuestFilter
@@ -47,37 +50,21 @@ import com.nonquest.app.quests.TaskKind
 fun QuestToolbar(view: QuestView, modifier: Modifier = Modifier, onRefresh: (() -> Unit)? = null) {
     var custom by rememberSaveable { mutableStateOf(false) }
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ToolButton(tr("Custom")) { custom = true }
-            SortButton(view)
-            FilterButton(view)
-        }
-        onRefresh?.let { refresh ->
-            Box(
-                Modifier.size(44.dp).clip(ToolShape).background(MaterialTheme.colorScheme.surfaceContainer).clickable(role = Role.Button, onClick = refresh),
-                contentAlignment = Alignment.Center
-            ) { Icon(Icons.Rounded.Refresh, contentDescription = tr("Refresh"), modifier = Modifier.size(20.dp)) }
-        }
+        SortButton(view, Modifier.weight(1f))
+        ToolIcon(Icons.Rounded.Checklist, tr("Select quests")) { custom = true }
+        FilterButton(view)
+        onRefresh?.let { ToolIcon(Icons.Rounded.Refresh, tr("Refresh"), onClick = it) }
     }
     if (custom) CustomPickSheet(view, onDismiss = { custom = false })
 }
 
-private val ToolShape = RoundedCornerShape(12.dp)
-
 @Composable
-private fun ToolButton(label: String, opens: Boolean = false, onClick: () -> Unit) {
-    Row(
-        Modifier
-            .heightIn(min = 44.dp)
-            .clip(ToolShape)
-            .background(MaterialTheme.colorScheme.surfaceContainer)
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(start = 16.dp, end = if (opens) 8.dp else 16.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, maxLines = 1)
-        if (opens) Icon(Icons.Rounded.ArrowDropDown, contentDescription = null)
-    }
+private fun ToolIcon(icon: ImageVector, label: String, active: Boolean = false, onClick: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    Box(
+        Modifier.size(44.dp).clip(CircleShape).background(if (active) scheme.primary else scheme.surfaceContainer).clickable(role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) { Icon(icon, contentDescription = label, tint = if (active) scheme.onPrimary else scheme.onSurface, modifier = Modifier.size(21.dp)) }
 }
 
 @Composable
@@ -99,10 +86,17 @@ private fun PickItem(label: String, picked: Boolean, onClick: () -> Unit) = Drop
 )
 
 @Composable
-private fun SortButton(view: QuestView) {
+private fun SortButton(view: QuestView, modifier: Modifier) {
     var open by remember { mutableStateOf(false) }
-    Box {
-        ToolButton(tr(view.sort.label), opens = true) { open = true }
+    Box(modifier) {
+        Row(
+            Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(12.dp)).clickable(role = Role.DropdownList, onClickLabel = tr("Change the order")) { open = true }.padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(tr(view.sort.label), Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Icon(Icons.Rounded.ExpandMore, contentDescription = null, modifier = Modifier.size(22.dp))
+        }
         ToolMenu(open, { open = false }) {
             QuestSort.entries.forEach { sort -> PickItem(tr(sort.label), sort == view.sort) { view.desk.sort.value = sort; open = false } }
         }
@@ -115,7 +109,7 @@ private fun FilterButton(view: QuestView) {
     val filter = view.filter
     fun set(next: QuestFilter) { view.desk.filter.value = next }
     Box {
-        ToolButton(if (filter.size > 0) tr("Filter, %s on", filter.size) else tr("Filter"), opens = true) { open = true }
+        ToolIcon(Icons.Rounded.FilterList, if (filter.size > 0) tr("Filter, %s on", filter.size) else tr("Filter"), active = filter.size > 0) { open = true }
         ToolMenu(open, { open = false }) {
             MenuTitle(tr("Reward"))
             RewardKind.entries.forEach { PickItem(tr(it.label), it in filter.rewards) { set(filter.copy(rewards = filter.rewards.flip(it))) } }

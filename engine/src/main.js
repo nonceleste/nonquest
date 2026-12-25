@@ -101,7 +101,9 @@
   async function readOrbs() {
     try {
       const response = await answerInTime(discord.api.get({ url: '/users/@me/virtual-currency/balance' }));
-      return Number(response?.body?.totalBalance || response?.body?.total_balance || response?.body?.balance) || 0;
+      const raw = response?.body?.totalBalance ?? response?.body?.total_balance ?? response?.body?.balance;
+      const value = Number(raw);
+      return raw != null && Number.isFinite(value) ? value : -1;
     } catch {
       return -1;
     }
@@ -125,7 +127,7 @@
     if (syncing) syncAgain = true;
     if (syncing || !discord) return;
     const user = discord.users.getCurrentUser();
-    if (!user) {
+    if (!user || signedOutPage()) {
       // Signed out meanwhile. The poll says so, and reads the quests after the next sign-in.
       if (!polling) {
         polling = true;
@@ -232,6 +234,118 @@
     return true;
   }
 
+  const STATUS_TYPES = [0, 2, 3, 5];
+  const STATUS_SOCKET = 'nonquest';
+  const statusImages = new Map();
+  let shownStatus = null;
+  let watchedDispatcher = null;
+
+  // Every store of Discord's page holds the dispatcher that its own activities go through.
+  function findDispatcher() {
+    const found = discord?.users._dispatcher;
+    return typeof found?.dispatch === 'function' && typeof found.subscribe === 'function' ? found : null;
+  }
+
+  function findPresence() {
+    for (const modules of loadedModules()) {
+      for (const module of modules) {
+        try {
+          const store = moduleValues(module).find((value) => typeof value.getLocalPresence === 'function');
+          if (store) return store;
+        } catch {}
+      }
+    }
+    return null;
+  }
+
+  // Discord takes texts of two characters or more.
+  function statusLine(value) {
+    const line = text(value, 128);
+    return line.length === 1 ? `${line}\u200b` : line;
+  }
+
+  function activityOf(wanted, image) {
+    const details = statusLine(wanted.details);
+    const state = statusLine(wanted.state);
+    const largeText = statusLine(wanted.imageText);
+    const times = { ...(wanted.start > 0 && { start: wanted.start }), ...(wanted.end > 0 && { end: wanted.end }) };
+    return {
+      application_id: wanted.applicationId,
+      type: wanted.type,
+      name: text(wanted.name, 128),
+      ...(details && { details }),
+      ...(state && { state }),
+      ...(Object.keys(times).length && { timestamps: times }),
+      ...(image && { assets: { large_image: image, ...(largeText && { large_text: largeText }) } }),
+      ...(wanted.buttons?.length && { buttons: wanted.buttons.slice(0, 2).map(({ label }) => text(label, 32)), metadata: { button_urls: wanted.buttons.slice(0, 2).map(({ url }) => url) } })
+    };
+  }
+
+  // Discord fetches the picture from its public address and answers with its own name for it.
+  async function statusImage(applicationId, url) {
+    const key = `${applicationId} ${url}`;
+    if (statusImages.has(key)) return statusImages.get(key);
+    const { body } = await answerInTime(discord.api.post({ url: `/applications/${applicationId}/external-assets`, body: { urls: [url] } }));
+    const path = body?.[0]?.external_asset_path;
+    if (typeof path !== 'string' || !path) throw new Error('no picture');
+    statusImages.set(key, `mp:${path}`);
+    return statusImages.get(key);
+  }
+
+  async function applyStatus() {
+    const wanted = shownStatus;
+    let image = '';
+    let imageRefused = false;
+    if (wanted.image) {
+      try {
+        image = await statusImage(wanted.applicationId, wanted.image);
+      } catch {
+        imageRefused = true;
+      }
+    }
+    if (shownStatus !== wanted) return;
+    try {
+      await findDispatcher().dispatch({ type: 'LOCAL_ACTIVITY_UPDATE', socketId: STATUS_SOCKET, applicationId: wanted.applicationId, activity: activityOf(wanted, image) });
+      // Discord leaves an activity out when its owner is invisible or turned activity sharing off.
+      const sent = findPresence()?.getLocalPresence().activities;
+      const state = !sent || sent.some((activity) => activity.application_id === wanted.applicationId) ? 'shown' : 'hidden';
+      if (shownStatus === wanted) send({ type: 'status', state, imageRefused });
+    } catch {
+      if (shownStatus === wanted) send({ type: 'status', state: 'failed', imageRefused });
+    }
+  }
+
+  // A new connection to Discord starts without activities.
+  function watchConnection(dispatcher) {
+    if (watchedDispatcher === dispatcher) return;
+    watchedDispatcher = dispatcher;
+    dispatcher.subscribe('CONNECTION_OPEN', () => {
+      if (shownStatus && shownStatus.userId !== discord.users.getCurrentUser()?.id) shownStatus = null;
+      if (shownStatus) applyStatus();
+    });
+  }
+
+  // Null takes the status away. False means the page is not ready for it yet.
+  function status(wanted) {
+    const dispatcher = findDispatcher();
+    const user = discord?.users.getCurrentUser();
+    if (!wanted) {
+      const applicationId = shownStatus?.applicationId;
+      shownStatus = null;
+      if (applicationId) dispatcher.dispatch({ type: 'LOCAL_ACTIVITY_UPDATE', socketId: STATUS_SOCKET, applicationId, activity: null });
+      return true;
+    }
+    if (!user) return false;
+    if (!dispatcher || !/^\d{17,20}$/.test(wanted.applicationId) || !STATUS_TYPES.includes(wanted.type) || !text(wanted.name, 128).trim()) {
+      send({ type: 'status', state: 'failed', imageRefused: false });
+      return true;
+    }
+    watchConnection(dispatcher);
+    shownStatus = { ...wanted, userId: user.id };
+    applyStatus();
+    return true;
+  }
+
   function poll() {
     if (signedOutPage()) {
       waitingSince = Date.now();
@@ -255,6 +369,12 @@
     setTimeout(poll, POLL_MS);
   }
 
-  window.__nonquestEngine = { sync, call, claimed };
+  function watchSignedOut() {
+    if (!polling && signedOutPage()) sync();
+    setTimeout(watchSignedOut, POLL_MS);
+  }
+
+  window.__nonquestEngine = { sync, call, claimed, status };
+  watchSignedOut();
   poll();
 })();

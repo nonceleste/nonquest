@@ -50,6 +50,11 @@ sealed interface PageMessage {
     @SerialName("claim")
     data class Claim(val id: String, val step: String) : PageMessage
 
+    /** Whether Discord shows the status: shown, hidden by a setting on Discord, or failed. */
+    @Serializable
+    @SerialName("status")
+    data class Status(val state: String, val imageRefused: Boolean = false) : PageMessage
+
     companion object {
         private const val MAX_CHARS = 1_000_000
         private val json = Json { ignoreUnknownKeys = true }

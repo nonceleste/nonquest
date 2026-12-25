@@ -15,37 +15,46 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.nonquest.app.discord.SessionPhase
 import com.nonquest.app.i18n.tr
 import com.nonquest.app.quests.durationLabel
 import com.nonquest.app.quests.finishedLabel
 import com.nonquest.app.queue.ItemStatus
 import com.nonquest.app.ui.common.ActionButton
 import com.nonquest.app.ui.common.barSpace
-import com.nonquest.app.ui.quests.DiscordLimits
+import com.nonquest.app.ui.quests.ConfirmDialog
 import com.nonquest.app.ui.quests.NextRow
+import com.nonquest.app.ui.quests.Notice
 import com.nonquest.app.ui.quests.QuestView
 import com.nonquest.app.ui.quests.QueueCard
+import com.nonquest.app.ui.quests.SuspensionNotice
 
-/** Only the queue: the quest that runs now and the ones after it. Everything else belongs to the quest list. */
+/** Only the joined part of the queue: the quest that runs now and the ones after it. Everything else belongs to the quest list. */
 @Composable
 fun ProgressContent(view: QuestView, onFindQuests: () -> Unit, modifier: Modifier = Modifier) {
     val queue = view.queue
-    if (!queue.isOpen) {
+    if (!queue.isOpen || (view.current == null && view.unjoined.isNotEmpty())) {
         val ready = view.state.quests.count { quest -> quest.readyToClaim && queue.items.any { it.id == quest.id && it.status == ItemStatus.DONE } }
         Column(modifier.fillMaxSize().padding(horizontal = 24.dp), Arrangement.spacedBy(8.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
             Icon(Icons.Outlined.VideoLibrary, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f), modifier = Modifier.size(48.dp))
             Text(if (ready > 0) finishedLabel(ready) else tr("Nothing is running"), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(
                 when {
+                    queue.isOpen -> tr("Quests show here once Discord lets you join them.")
                     queue.failed > 0 -> tr("%s did not finish. The list of quests says why.", queue.failed)
                     ready > 0 -> tr("Their rewards are ready to claim.")
                     else -> tr("Pick quests, then tap Start. They run one after another.")
@@ -56,10 +65,33 @@ fun ProgressContent(view: QuestView, onFindQuests: () -> Unit, modifier: Modifie
         return
     }
     val quests = view.state.quests
-    val next = queue.inOrder(quests).filter { it.id != view.current?.id }
-    val stuckOnJoin = queue.waiting.any { item -> quests.find { it.id == item.id }?.enrolled == false }
-    LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = barSpace())) {
-        if (stuckOnJoin) item(key = "limits") { DiscordLimits(view.state, Modifier.padding(bottom = 10.dp)) }
+    if (view.current == null) {
+        var stopping by remember { mutableStateOf(false) }
+        val left = queue.waiting.size + if (queue.running != null) 1 else 0
+        if (stopping) {
+            ConfirmDialog(
+                title = tr("Stop the queue?"),
+                detail = tr("This empties the queue, %s left. What Discord already counted stays. To go on later, use Pause.", left),
+                confirm = tr("Stop"),
+                onConfirm = { stopping = false; view.desk.queue.stop() },
+                onDismiss = { stopping = false },
+                danger = true
+            )
+        }
+        val title = queue.notice?.let { tr(it) } ?: when {
+            view.state.phase == SessionPhase.SIGNED_OUT -> tr("Sign in to Discord again")
+            view.state.syncedAt == null -> tr("Loading the quests of this account")
+            else -> tr("These quests are no longer open")
+        }
+        Column(modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Notice(title, tr("%s in the queue", left))
+            ActionButton({ stopping = true }, danger = true, icon = Icons.Rounded.Stop) { Text(tr("Stop")) }
+        }
+        return
+    }
+    val next = queue.inOrder(quests).filter { it.enrolled && it.id != view.current?.id }
+    LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = barSpace())) {
+        item(key = "limits") { SuspensionNotice(view.state, Modifier.padding(bottom = 10.dp)) }
         item(key = "queue") { QueueCard(view) }
         if (next.isNotEmpty()) {
             item(key = "title") {

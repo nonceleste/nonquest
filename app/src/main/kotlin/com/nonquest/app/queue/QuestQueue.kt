@@ -22,7 +22,7 @@ interface QuestApi {
     suspend fun reload()
 }
 
-/** Runs one quest at a time in real time. Questku's logic, except that nothing is sent faster than Discord would count it. */
+/** Joins every quest first, then runs one at a time in real time. Questku's logic, except that nothing is sent faster than Discord would count it. */
 class QuestQueue(
     private val api: QuestApi,
     private val scope: CoroutineScope,
@@ -39,17 +39,32 @@ class QuestQueue(
         set(saved.restored())
     }
 
+    fun bindUser(userId: String) {
+        if (userId.isBlank() || !_state.value.isOpen) return
+        if (_state.value.userId.isNotBlank() && _state.value.userId != userId) stop()
+        else if (_state.value.userId.isBlank()) set(_state.value.copy(userId = userId))
+    }
+
     fun start(ids: List<String>) {
         val runnable = ids.filter { id -> quest(id)?.canRun == true }
         if (runnable.isEmpty()) return
-        // The new loop picks from the waiting quests, so the one that runs now goes back among them.
-        val base = if (_state.value.isOpen) _state.value.restored() else QueueState()
-        set(base.add(runnable).copy(phase = QueuePhase.RUNNING))
-        launchLoop()
+        val open = _state.value
+        if (open.isOpen) {
+            // A paused queue keeps why it waits, and still goes on by itself after the join limit.
+            set(open.add(runnable).copy(notice = open.notice, resumeAt = open.resumeAt))
+            if (open.phase == QueuePhase.RUNNING && job?.isActive != true) launchLoop()
+            // The join limit does not hold back a quest that is joined already.
+            if (open.resumeAt > 0 && runnable.any { quest(it)?.enrolled == true }) resume()
+        } else {
+            set(QueueState(userId = api.state.value.userId).add(runnable).copy(phase = QueuePhase.RUNNING))
+            launchLoop()
+        }
     }
 
     fun resume() {
         if (_state.value.phase != QueuePhase.PAUSED) return
+        // After a restart only the saved queue still knows the limit.
+        if (_state.value.resumeAt > clock()) enrollLimit(_state.value.resumeAt)
         set(_state.value.copy(phase = QueuePhase.RUNNING, notice = null, resumeAt = 0))
         launchLoop()
     }
@@ -63,7 +78,11 @@ class QuestQueue(
     }
 
     fun skip() {
-        val id = _state.value.running?.id ?: _state.value.waiting.firstOrNull()?.id ?: return
+        val id = _state.value.running?.id
+            ?: _state.value.inOrder(api.state.value.quests).firstOrNull()?.id
+            ?: _state.value.waiting.firstOrNull()?.id
+            ?: return
+        if (id != _state.value.running?.id) return drop(setOf(id))
         val wasRunning = _state.value.phase == QueuePhase.RUNNING
         job?.cancel()
         set(_state.value.copy(items = _state.value.items.filter { it.id != id }).let { left ->
@@ -74,8 +93,23 @@ class QuestQueue(
 
     fun remove(id: String) {
         if (id == _state.value.running?.id) return skip()
-        val left = _state.value.copy(items = _state.value.items.filter { it.id != id })
-        set(if (left.running == null && left.waiting.isEmpty()) left.copy(phase = QueuePhase.IDLE, resumeAt = 0) else left)
+        drop(setOf(id))
+    }
+
+    /** Lets go of every quest Discord has not accepted yet. The joined ones go on. */
+    fun cancelJoining() = drop(_state.value.unjoined(api.state.value.quests).map { it.id }.toSet())
+
+    private fun drop(ids: Set<String>) {
+        val wasRunning = _state.value.phase == QueuePhase.RUNNING
+        val interrupts = _state.value.joining?.id in ids
+        if (interrupts) job?.cancel()
+        val left = _state.value.copy(items = _state.value.items.filter { it.id !in ids })
+        set(when {
+            left.running == null && left.waiting.isEmpty() -> left.copy(phase = QueuePhase.IDLE, notice = null, resumeAt = 0)
+            left.resumeAt > 0 && left.waiting.all { quest(it.id)?.enrolled == true } -> left.copy(notice = null, resumeAt = 0)
+            else -> left
+        })
+        if (interrupts && wasRunning && _state.value.isOpen) launchLoop()
     }
 
     fun stop() {
@@ -113,29 +147,38 @@ class QuestQueue(
             if (api.state.value.phase == SessionPhase.SIGNED_OUT) return hold(SIGN_IN_NOTICE)
             if (api.state.value.quests.isEmpty()) return hold(OFFLINE_NOTICE)
             dropFinished()
-            val blocked = api.state.value.enrollBlockedUntil > clock()
-            val quest = _state.value.next(api.state.value.quests, blocked) ?: break
+            joinAll()?.let { return hold(it) }
+            val quest = _state.value.next(api.state.value.quests) ?: break
             mark(quest.id, ItemStatus.RUNNING)
-            if (!quest.enrolled) {
-                val problem = enroll(quest.id)
-                STOPS[problem]?.let { return hold(it) }
-                if (problem == LIMITED) {
-                    mark(quest.id, ItemStatus.WAITING)
-                    continue
-                }
-                if (problem != null) {
-                    mark(quest.id, ItemStatus.FAILED, problem)
-                    continue
-                }
-            }
             val problem = if (quest.task in HEARTBEAT_TASKS) beat(quest) else watch(quest)
             STOPS[problem]?.let { return hold(it) }
             mark(quest.id, if (problem == null) ItemStatus.DONE else ItemStatus.FAILED, problem)
             api.reload()
         }
-        val left = _state.value.waiting.isNotEmpty()
-        set(_state.value.copy(phase = if (left) QueuePhase.PAUSED else QueuePhase.IDLE, notice = if (left) ENROLL_NOTICE else null, resumeAt = if (left) api.state.value.enrollBlockedUntil else 0))
+        val limit = api.state.value.enrollBlockedUntil.takeIf { it > clock() } ?: 0
+        set(
+            if (_state.value.waiting.isEmpty()) _state.value.copy(phase = QueuePhase.IDLE, notice = null, resumeAt = 0)
+            else _state.value.copy(phase = QueuePhase.PAUSED, notice = if (limit > 0) ENROLL_NOTICE else UNCONFIRMED_NOTICE, resumeAt = limit)
+        )
     }
+
+    /** Joins everything that waits before the next quest runs, until Discord's limit. Returns why the queue has to stop. */
+    private suspend fun joinAll(): String? {
+        val unseen = mutableSetOf<String>()
+        while (true) {
+            val quest = toJoin(unseen) ?: return null
+            mark(quest.id, ItemStatus.JOINING)
+            val problem = enroll(quest.id)
+            STOPS[problem]?.let { return it }
+            if (problem == UNSEEN) unseen += quest.id
+            val waits = problem == null || problem == LIMITED || problem == UNSEEN
+            mark(quest.id, if (waits) ItemStatus.WAITING else ItemStatus.FAILED, problem.takeIf { !waits })
+            if (toJoin(unseen) != null) delay(JOIN_GAP_MS)
+        }
+    }
+
+    private fun toJoin(unseen: Set<String>): Quest? =
+        if (api.state.value.enrollBlockedUntil > clock()) null else _state.value.unjoined(api.state.value.quests).firstOrNull { it.id !in unseen }
 
     private fun hold(notice: String) = set(_state.value.restored().copy(notice = notice))
 
@@ -157,10 +200,8 @@ class QuestQueue(
 
     private suspend fun enroll(id: String): String? {
         val reply = answered { api.enroll(id) } ?: return OFFLINE
-        if (reply.ok) {
-            api.reload()
-            return null
-        }
+        // Discord took it, so a list that comes late must neither fail the quest nor stop the others.
+        if (reply.ok) return if (confirm(id) { it.enrolled } == null) null else UNSEEN
         if (reply.status == 401) return SIGNED_OUT
         if (reply.status == 429) {
             blockEnrolling(reply.retryAfter.coerceAtLeast(60))
@@ -196,7 +237,7 @@ class QuestQueue(
                     errors = 0
                     at = next
                     report(quest.id, maxOf(at.toDouble(), reply.value))
-                    if (at >= target) return confirm(quest.id)
+                    if (at >= target) return confirm(quest.id) { it.completed }
                 }
                 reply.status == 401 -> return SIGNED_OUT
                 reply.status == 429 -> delay(reply.retryAfter.coerceIn(5, 600) * 1000L)
@@ -224,7 +265,7 @@ class QuestQueue(
                     report(quest.id, value)
                     if (value >= target) {
                         answered { api.beat(quest.id, true) } ?: return OFFLINE
-                        return confirm(quest.id)
+                        return confirm(quest.id) { it.completed }
                     }
                     if (stalled >= MAX_STALLED_BEATS) return NOT_COUNTED_NOTICE
                 }
@@ -242,14 +283,14 @@ class QuestQueue(
         }
     }
 
-    private suspend fun confirm(id: String): String? {
+    private suspend fun confirm(id: String, reached: (Quest) -> Boolean): String? {
         repeat(3) {
             api.reload()
-            if (quest(id)?.completed == true) return null
+            if (quest(id)?.let(reached) == true) return null
             delay(RETRY_MS)
         }
         if (api.state.value.problem != null) return OFFLINE
-        return "Discord has not confirmed this quest yet. Refresh in a minute."
+        return UNCONFIRMED_NOTICE
     }
 
     private fun failure(reply: PageMessage.Reply): String = reply.message.ifBlank { tr("Discord refused the request. Code %s.", reply.status) }
@@ -263,7 +304,10 @@ class QuestQueue(
         private const val OFFLINE_MS = 600_000L
         private const val OFFLINE_RETRY_MS = 10_000L
         private const val LIMITED = "limited"
+        private const val UNSEEN = "unseen"
+        private const val UNCONFIRMED_NOTICE = "Discord has not confirmed this quest yet. Refresh in a minute."
         private const val ENROLL_NOTICE = "Discord limits how many quests you can join. The queue goes on when the wait is over."
+        private const val JOIN_GAP_MS = 2000L
         private const val WATCH_STEP_SEC = 5
         private const val MAX_WATCH_SEC = 7200.0
         private const val MAX_WATCH_ERRORS = 3

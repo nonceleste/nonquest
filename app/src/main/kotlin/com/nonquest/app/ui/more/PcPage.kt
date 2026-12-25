@@ -62,7 +62,7 @@ fun PcPage(onBack: () -> Unit) {
         AboutDivider()
         AboutHeader(tr("Good to know"))
         AboutRow(Icons.Outlined.Download, tr("Get Discord for your computer"), "discord.com/download", DISCORD_DOWNLOAD_URL)
-        AboutRow(Icons.Outlined.CardGiftcard, tr("Watch quests"), tr("These run on your phone without that risk."))
+        AboutRow(Icons.Outlined.CardGiftcard, tr("Watch quests"), tr("These run on your phone without posing as the desktop app. Discord may still warn you."))
         Spacer(Modifier.height(16.dp))
     }
 }

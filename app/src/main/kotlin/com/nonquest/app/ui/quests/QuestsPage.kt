@@ -35,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.nonquest.app.discord.SessionPhase
 import com.nonquest.app.discord.SessionState
 import com.nonquest.app.i18n.tr
 import com.nonquest.app.quests.QuestEntry
@@ -81,7 +82,7 @@ fun QuestsPage(state: SessionState, view: QuestView, focus: QuestFocus?, onFocus
     }
     LaunchedEffect(Unit) {
         delay(450)
-        guide.showOnce(GuideTour("quest_tools", listOf(guide.step(GuideTarget.TOOLS, tr("Find and pick quests"), tr("Search, sort, and filter here, or tap Custom to pick several quests at once."), SpotlightShape.CIRCLE))))
+        guide.showOnce(GuideTour("quest_tools", listOf(guide.step(GuideTarget.TOOLS, tr("Find and pick quests"), tr("Search, sort, and filter here, or tap the checklist to pick several quests at once."), SpotlightShape.CIRCLE))))
     }
     fun closeTools() {
         tools = false
@@ -109,13 +110,14 @@ fun QuestsPage(state: SessionState, view: QuestView, focus: QuestFocus?, onFocus
         }
         Box(Modifier.weight(1f)) {
             LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = barSpace() + if (view.picked.isEmpty()) 0.dp else 76.dp)) {
-                item(key = "limits") { DiscordLimits(state, Modifier.padding(top = 8.dp)) }
+                item(key = "limits") { SuspensionNotice(state, Modifier.padding(top = 8.dp)) }
                 questEntries(view, quests.entries(view.filter, view.sort, sections), "quest", sections) { sections = it }
                 if (quests.none(view.filter::accepts)) {
                     item(key = "empty") {
                         Text(
                             when {
                                 state.problem != null -> tr(state.problem)
+                                state.phase == SessionPhase.SIGNED_OUT -> tr("Sign in to Discord again")
                                 state.syncedAt == null -> tr("Loading the quests of this account")
                                 query.isNotBlank() -> tr("No quest matches \"%s\".", query)
                                 quests.isNotEmpty() -> tr("No quest fits this filter.")

@@ -108,7 +108,7 @@ fun CustomPickSheet(view: QuestView, onDismiss: () -> Unit) {
                                 enabled = total > 1,
                                 modifier = Modifier.weight(1f)
                             )
-                            ActionButton({ pick = pick.copy(limit = null) }) { Text(tr("All")) }
+                            ActionButton({ pick = pick.copy(limit = null) }, enabled = pick.limit != null) { Text(tr("All")) }
                         }
                     }
                 }
@@ -121,7 +121,7 @@ fun CustomPickSheet(view: QuestView, onDismiss: () -> Unit) {
                 modifier = Modifier.padding(top = 18.dp, bottom = 12.dp)
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ActionButton({ pick = CustomPick() }, Modifier.heightIn(min = 52.dp)) { Text(tr("Reset")) }
+                ActionButton({ pick = CustomPick() }, Modifier.heightIn(min = 52.dp), enabled = pick != CustomPick()) { Text(tr("Reset")) }
                 WideButton(if (chosen.size == 1) tr("Select 1 quest") else tr("Select %s quests", chosen.size), Modifier.weight(1f), enabled = chosen.isNotEmpty()) { view.desk.select(chosen); onDismiss() }
             }
         }

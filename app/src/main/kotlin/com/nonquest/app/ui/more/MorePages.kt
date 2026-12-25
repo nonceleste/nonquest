@@ -1,20 +1,24 @@
 package com.nonquest.app.ui.more
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.HelpOutline
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.BatteryAlert
+import androidx.compose.material.icons.outlined.BatteryChargingFull
+import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.NotificationsOff
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -23,88 +27,96 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nonquest.app.AppPrefs
+import com.nonquest.app.R
 import com.nonquest.app.discord.DiscordApp
-import com.nonquest.app.i18n.AppLanguage
 import com.nonquest.app.i18n.tr
 import com.nonquest.app.notice.Battery
+import com.nonquest.app.notice.Notices
 import com.nonquest.app.quests.ClaimPlace
-import com.nonquest.app.ui.common.ChoiceChip
+import com.nonquest.app.ui.common.LanguagePicker
+import com.nonquest.app.ui.common.LookPicker
+import com.nonquest.app.ui.common.PickRow
 import com.nonquest.app.ui.common.SubPageScaffold
 import com.nonquest.app.ui.common.TermsList
+import com.nonquest.app.ui.common.TileIcon
+import com.nonquest.app.ui.common.TileLine
+import com.nonquest.app.ui.common.TileRow
+import com.nonquest.app.ui.quests.DoneGreen
 import com.nonquest.app.ui.theme.LocalScreenChange
 
 @Composable
 fun AppearancePage(prefs: AppPrefs, onBack: () -> Unit) {
-    val dark by prefs.darkTheme.collectAsStateWithLifecycle()
-    val follow by prefs.followSystem.collectAsStateWithLifecycle()
-    val systemDark = isSystemInDarkTheme()
     val changeScreen = LocalScreenChange.current
     SubPageScaffold(tr("Appearance"), onBack) {
-        SwitchRow(tr("Dark Mode"), tr("Switch between dark and light"), if (follow) systemDark else dark) { prefs.setFollowSystem(false); prefs.setDarkTheme(it) }
-        SwitchRow(tr("Follow System"), tr("Match the dark mode setting of your phone"), follow) {
-            if (it) prefs.setDarkTheme(systemDark)
-            prefs.setFollowSystem(it)
-        }
-        ListItem(
-            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-            headlineContent = { Text(tr("Language")) },
-            supportingContent = {
-                Column {
-                    Text(tr("Used for menus and notifications"))
-                    Row(Modifier.padding(top = 10.dp).selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        AppLanguage.entries.forEach { language ->
-                            ChoiceChip(language.label, language == AppLanguage.current) { if (language != AppLanguage.current) changeScreen { prefs.setLanguage(language) } }
-                        }
-                    }
-                }
-            }
-        )
+        AboutHeader(tr("Look"))
+        Column(Modifier.padding(horizontal = 16.dp)) { LookPicker(prefs) }
+        AboutDivider()
+        AboutHeader(tr("Language"))
+        Column(Modifier.padding(horizontal = 16.dp)) { LanguagePicker { changeScreen { prefs.setLanguage(it) } } }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun QuestSettingsPage(prefs: AppPrefs, onBack: () -> Unit) {
+fun QuestSettingsPage(prefs: AppPrefs, notices: Notices, onBack: () -> Unit) {
     val place by prefs.claimPlace.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val installed = remember { DiscordApp.isInstalled(context) }
     var exempt by remember { mutableStateOf(Battery.isExempt(context)) }
+    var notified by remember { mutableStateOf(notices.allowed) }
+    LifecycleResumeEffect(Unit) {
+        exempt = Battery.isExempt(context)
+        notified = notices.allowed
+        onPauseOrDispose {}
+    }
     SubPageScaffold(tr("Quests"), onBack) {
-        ListItem(
-            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-            headlineContent = { Text(tr("Where to claim")) },
-            supportingContent = {
-                Column {
-                    Text(
-                        when {
-                            !installed -> tr("The Discord app is not installed, so claims open in nonquest.")
-                            place == null -> tr("nonquest asks at your next claim and remembers the answer.")
-                            else -> tr("Claims open there right away.")
-                        }
-                    )
-                    FlowRow(Modifier.padding(top = 10.dp).selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(null to tr("Ask me"), ClaimPlace.HERE to tr("In nonquest"), ClaimPlace.APP to tr("In the Discord app")).forEach { (choice, label) ->
-                            ChoiceChip(label, place == choice) { prefs.setClaimPlace(choice) }
-                        }
-                    }
-                }
-            }
-        )
-        LifecycleResumeEffect(Unit) {
-            exempt = Battery.isExempt(context)
-            onPauseOrDispose {}
+        AboutHeader(tr("Where to claim"))
+        Column(Modifier.padding(horizontal = 16.dp).selectableGroup()) {
+            PickRow(tr("Ask me"), tr("nonquest asks at your next claim and remembers the answer."), place == null, art = { TileIcon(Icons.AutoMirrored.Outlined.HelpOutline) }) { prefs.setClaimPlace(null) }
+            TileLine()
+            PickRow(tr("In nonquest"), tr("Discord\u2019s page opens here at the quest, and nonquest leads you to the next reward."), place == ClaimPlace.HERE, art = { TileIcon(Icons.Outlined.Language) }) { prefs.setClaimPlace(ClaimPlace.HERE) }
+            TileLine()
+            PickRow(
+                tr("In the Discord app"),
+                if (installed) tr("The Discord app can only claim for the account that is signed in there.") else tr("The Discord app is not installed, so claims open in nonquest."),
+                place == ClaimPlace.APP, installed, art = { TileIcon(ImageVector.vectorResource(R.drawable.ic_discord)) }
+            ) { prefs.setClaimPlace(ClaimPlace.APP) }
         }
-        if (exempt) InfoRow(tr("Run with the screen off"), tr("Allowed. Your phone lets the queue go on."))
-        else ActionRow(tr("Run with the screen off"), tr("Not allowed yet, so your phone may stop the queue. Tap to allow it.")) { Battery.ask(context) }
-        InfoRow(tr("Use the same account"), tr("The Discord app can only claim for the account that is signed in there."))
+        AboutDivider()
+        AboutHeader(tr("While quests run"))
+        Column(Modifier.padding(horizontal = 16.dp)) {
+            TileRow(
+                tr("Notifications"),
+                if (notified) tr("On. See the progress, finished quests, and when you can join again.") else tr("Off. Tap, then allow notifications for nonquest."),
+                Modifier.clickable(role = Role.Button, onClick = notices::openSettings),
+                art = { TileIcon(if (notified) Icons.Outlined.Notifications else Icons.Outlined.NotificationsOff) }
+            ) { Allowed(notified) }
+            TileLine()
+            TileRow(
+                tr("Run with the screen off"),
+                if (exempt) tr("Allowed. Your phone lets the queue go on.") else tr("Not allowed yet, so your phone may stop the queue. Tap to allow it."),
+                if (exempt) Modifier else Modifier.clickable(role = Role.Button) { Battery.ask(context) },
+                art = { TileIcon(if (exempt) Icons.Outlined.BatteryChargingFull else Icons.Outlined.BatteryAlert) }
+            ) { Allowed(exempt) }
+        }
     }
 }
+
+/** A check when it is allowed, and otherwise the way to the setting. The text beside it says the same. */
+@Composable
+private fun Allowed(yes: Boolean) = Icon(
+    if (yes) Icons.Rounded.CheckCircle else Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+    contentDescription = null,
+    tint = if (yes) DoneGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+    modifier = Modifier.size(26.dp)
+)
 
 @Composable
 fun PrivacyPage(hasSession: Boolean, onSignOut: () -> Unit, onBack: () -> Unit) {
@@ -118,25 +130,9 @@ fun PrivacyPage(hasSession: Boolean, onSignOut: () -> Unit, onBack: () -> Unit) 
 }
 
 @Composable
-private fun InfoRow(title: String, detail: String) = ListItem(
-    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-    headlineContent = { Text(title) },
-    supportingContent = { Text(detail) }
-)
-
-@Composable
 private fun ActionRow(title: String, detail: String, onClick: () -> Unit) = ListItem(
     modifier = Modifier.clickable(onClick = onClick),
     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
     headlineContent = { Text(title) },
     supportingContent = { Text(detail) }
-)
-
-@Composable
-private fun SwitchRow(title: String, detail: String, checked: Boolean, onChange: (Boolean) -> Unit) = ListItem(
-    modifier = Modifier.toggleable(checked, role = Role.Switch, onValueChange = onChange),
-    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-    headlineContent = { Text(title) },
-    supportingContent = { Text(detail) },
-    trailingContent = { Switch(checked = checked, onCheckedChange = null) }
 )

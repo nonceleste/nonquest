@@ -32,6 +32,11 @@ class AppPrefs(context: Context) {
         get() = store.getLong("update_checked_at", 0)
         set(value) = store.edit { putLong("update_checked_at", value) }
 
+    /** Android's own question comes at the first queue. After that it is a row under More, Quests. */
+    var noticesAsked: Boolean
+        get() = store.getBoolean("notices_asked", false)
+        set(value) = store.edit { putBoolean("notices_asked", value) }
+
     /** The battery question comes once. After that it is a row under More, Quests. */
     var batteryAsked: Boolean
         get() = store.getBoolean("battery_asked", false)

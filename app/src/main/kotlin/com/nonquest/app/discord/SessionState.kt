@@ -36,7 +36,7 @@ fun SessionState.reduce(message: PageMessage, now: Long): SessionState = when (m
     // Discord names the join limit only when it refuses a join. The quest list still says there is none.
     is PageMessage.Quests ->
         if (phase == SessionPhase.SIGNED_IN) copy(quests = message.quests, orbs = if (message.orbs < 0) orbs else message.orbs, enrollBlockedUntil = maxOf(enrollBlockedUntil, message.enrollBlockedUntil), suspendedUntil = message.suspendedUntil, syncedAt = now, refreshing = false, problem = null) else this
-    PageMessage.OpenPanel, is PageMessage.Reply, is PageMessage.Claim -> this
+    PageMessage.OpenPanel, is PageMessage.Reply, is PageMessage.Claim, is PageMessage.Status -> this
     is PageMessage.Error -> copy(
         refreshing = false,
         problem = when (message.status) {

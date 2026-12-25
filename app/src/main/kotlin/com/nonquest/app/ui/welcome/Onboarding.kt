@@ -29,13 +29,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -56,15 +55,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nonquest.app.AppPrefs
-import com.nonquest.app.i18n.AppLanguage
 import com.nonquest.app.i18n.tr
+import com.nonquest.app.ui.common.LanguagePicker
+import com.nonquest.app.ui.common.LookPicker
 import com.nonquest.app.ui.common.Motion
 import com.nonquest.app.ui.common.TermsList
+import com.nonquest.app.ui.common.TileIcon
+import com.nonquest.app.ui.common.TileRow
 import com.nonquest.app.ui.common.WideButton
 import com.nonquest.app.ui.intro.NonquestWordmark
 
@@ -132,47 +132,14 @@ private fun StepPage(title: String, detail: String, buttons: @Composable ColumnS
 }
 
 @Composable
-private fun Choice(title: String, detail: String?, selected: Boolean, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(18.dp)
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(MaterialTheme.colorScheme.surfaceContainer)
-            .border(2.dp, if (selected) MaterialTheme.colorScheme.primary else Color.Transparent, shape)
-            .selectable(selected, role = Role.RadioButton, onClick = onClick)
-            .padding(18.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            detail?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        }
-        if (selected) Icon(Icons.Rounded.Check, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
-    }
-}
-
-@Composable
 private fun LanguageStep(prefs: AppPrefs, onNext: () -> Unit) = StepPage(
     tr("Choose your language"), tr("You can change it later in Appearance."), { WideButton(tr("Continue"), onClick = onNext) }
-) {
-    Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        AppLanguage.entries.forEach { language -> Choice(language.label, null, language == AppLanguage.current) { prefs.setLanguage(language) } }
-    }
-}
+) { LanguagePicker(prefs::setLanguage) }
 
 @Composable
-private fun LookStep(prefs: AppPrefs, onNext: () -> Unit) {
-    val dark by prefs.darkTheme.collectAsStateWithLifecycle()
-    val follow by prefs.followSystem.collectAsStateWithLifecycle()
-    StepPage(tr("Pick a look"), tr("Tap one to see it right away."), { WideButton(tr("Continue"), onClick = onNext) }) {
-        Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Choice(tr("Dark"), tr("Black background"), !follow && dark) { prefs.setFollowSystem(false); prefs.setDarkTheme(true) }
-            Choice(tr("Light"), tr("White background"), !follow && !dark) { prefs.setFollowSystem(false); prefs.setDarkTheme(false) }
-            Choice(tr("Follow the phone"), tr("Changes with your system setting"), follow) { prefs.setFollowSystem(true) }
-        }
-    }
-}
+private fun LookStep(prefs: AppPrefs, onNext: () -> Unit) = StepPage(
+    tr("Pick a look"), tr("Tap one to see it right away."), { WideButton(tr("Continue"), onClick = onNext) }
+) { LookPicker(prefs) }
 
 @Composable
 private fun RulesStep(onNext: () -> Unit) {
@@ -206,26 +173,6 @@ private fun CheckMark(checked: Boolean) {
 }
 
 @Composable
-private fun Agreement(title: String, detail: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    val scheme = MaterialTheme.colorScheme
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .background(scheme.surfaceContainer)
-            .toggleable(checked, role = Role.Checkbox, onValueChange = onChange)
-            .padding(18.dp),
-        horizontalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        CheckMark(checked)
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            Text(detail, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
-        }
-    }
-}
-
-@Composable
 private fun ReadyStep(onFinish: (Boolean) -> Unit) {
     val context = LocalContext.current
     var allowed by remember { mutableStateOf(NotificationManagerCompat.from(context).areNotificationsEnabled()) }
@@ -240,11 +187,12 @@ private fun ReadyStep(onFinish: (Boolean) -> Unit) {
         }
     ) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            Agreement(
+            TileRow(
                 tr("Allow notifications"),
                 if (refused) tr("Not allowed. You can change this in your phone\u2019s settings for nonquest.") else tr("See quest progress while the screen is off"),
-                allowed
-            ) { if (!allowed) ask.launch(Manifest.permission.POST_NOTIFICATIONS) }
+                Modifier.toggleable(allowed, role = Role.Checkbox) { if (!allowed) ask.launch(Manifest.permission.POST_NOTIFICATIONS) },
+                art = { TileIcon(Icons.Outlined.Notifications) }
+            ) { CheckMark(allowed) }
         }
     }
 }

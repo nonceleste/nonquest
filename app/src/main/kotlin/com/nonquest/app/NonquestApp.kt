@@ -9,6 +9,7 @@ import coil.ImageLoaderFactory
 import coil.decode.ImageDecoderDecoder
 import com.nonquest.app.accounts.AccountStore
 import com.nonquest.app.discord.DiscordSession
+import com.nonquest.app.discord.PageKeeper
 import com.nonquest.app.discord.SessionPhase
 import com.nonquest.app.i18n.AppLanguage
 import com.nonquest.app.i18n.tr
@@ -22,6 +23,11 @@ import com.nonquest.app.queue.QuestQueue
 import com.nonquest.app.queue.QueuePhase
 import com.nonquest.app.queue.QueueService
 import com.nonquest.app.queue.QueueStore
+import com.nonquest.app.status.GameLibrary
+import com.nonquest.app.status.GameWatcher
+import com.nonquest.app.status.StatusDesk
+import com.nonquest.app.status.StatusService
+import com.nonquest.app.status.StatusStore
 import com.nonquest.app.update.Updater
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.delay
@@ -42,6 +48,7 @@ class NonquestApp : Application(), ImageLoaderFactory {
     val queue by lazy { QuestQueue(session, scope, System::currentTimeMillis) { queueStore.save(accounts.accounts.value.activeId, it) } }
 
     val desk by lazy { QuestDesk(queue) }
+    val status by lazy { GameLibrary(this, scope).let { StatusDesk(session, accounts, StatusStore(this), BuildConfig.DISCORD_APPLICATION_ID, it, GameWatcher(this, it), queue.state.map { state -> state.phase == QueuePhase.RUNNING }, scope, System::currentTimeMillis) } }
     val updater by lazy { Updater(this, prefs, scope) }
     val notices by lazy { Notices(this) }
     private val alarms by lazy { Alarms(this) }
@@ -70,11 +77,22 @@ class NonquestApp : Application(), ImageLoaderFactory {
         scope.launch {
             session.state.map { it.phase }.distinctUntilChanged().collect { phase ->
                 if (phase == SessionPhase.SIGNED_OUT || phase == SessionPhase.UNSUPPORTED) queue.pause(QuestQueue.SIGN_IN_NOTICE)
+                if (phase == SessionPhase.SIGNED_OUT) status.signedOut()
+            }
+        }
+        scope.launch {
+            session.state.map { it.userId }.distinctUntilChanged().collect { if (it.isNotBlank()) { queue.bindUser(it); status.bindUser(it) } }
+        }
+        scope.launch { visible.collect { if (it) status.windowOpened() } }
+        scope.launch {
+            status.running.collect { on ->
+                session.keepPageRunning(PageKeeper.STATUS, on)
+                if (on) StatusService.start(this@NonquestApp)
             }
         }
         scope.launch {
             queue.state.map { it.phase == QueuePhase.RUNNING }.distinctUntilChanged().collect { running ->
-                session.keepPageRunning = running
+                session.keepPageRunning(PageKeeper.QUEUE, running)
                 if (running) QueueService.start(this@NonquestApp)
             }
         }

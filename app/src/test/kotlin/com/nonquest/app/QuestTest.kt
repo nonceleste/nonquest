@@ -94,11 +94,14 @@ class QuestTest {
     @Test
     fun takesOnlyTokensThatAreSafeInsideAScript() {
         val dots = "a".repeat(24) + ".Bc-_9z." + "x".repeat(38)
+        val escaped = "a".repeat(24) + """\.Bc\-\_9z\.""" + "x".repeat(38)
         val locked = "dQw4w9WgXcQ:" + "aB/+".repeat(30) + "="
         assertEquals(dots, cleanToken("  \"$dots\"\n"))
+        assertEquals(dots, cleanToken(" `$escaped` "))
+        assertEquals(dots, cleanToken("authorization: $dots"))
         assertTrue(tokenScript(dots).contains("JSON.stringify('$dots')"))
         assertNull(cleanToken(locked))
-        assertTrue(isLockedToken(locked))
+        assertTrue(isLockedToken(" `$locked` "))
         listOf("", "abc", "short", "$dots');alert(1)//", dots.replace('.', ' ')).forEach { assertNull(cleanToken(it)) }
     }
 

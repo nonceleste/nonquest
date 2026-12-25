@@ -44,10 +44,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -92,7 +90,6 @@ import com.nonquest.app.ui.common.QuestPicture
 import com.nonquest.app.ui.common.discordIcon
 import java.text.DateFormat
 import java.util.Date
-import kotlinx.coroutines.delay
 
 /** Everything the quest lists show, read once for the Quests tab, the Queue tab, and the panel over Discord. */
 class QuestView(
@@ -110,7 +107,13 @@ class QuestView(
     val actions = QuestRowActions(desk::toggle, onOpen, onClaim, onExplain)
     val picked = state.quests.filter { it.id in selected && it.canRun }
     /** The quest that runs now, or the one a paused queue goes on with. */
-    val current: Quest? = if (queue.isOpen) state.quests.find { it.id == queue.running?.id } ?: queue.inOrder(state.quests).firstOrNull() else null
+    val current: Quest? = if (queue.isOpen) state.quests.find { it.id == queue.running?.id } ?: queue.next(state.quests) else null
+    val unjoined: List<Quest> = if (queue.isOpen) queue.unjoined(state.quests) else emptyList()
+    val joining: Boolean = queue.isJoining(state.quests, state.enrollBlockedUntil > System.currentTimeMillis())
+    /** How many joined quests run or wait for their turn. */
+    val runnable: Int = if (queue.isOpen) queue.waiting.size - unjoined.size + (if (queue.running != null) 1 else 0) else 0
+    /** Whether the quests that still have to be joined say more than the running part of the queue. */
+    val joinsFirst: Boolean = unjoined.isNotEmpty() && (current == null || joining)
     private val currentItem = queue.items.find { it.id == current?.id }
     val currentValue: Double = maxOf(currentItem?.value ?: 0.0, current?.progress ?: 0.0)
     /** How far the current quest is, or null when the queue is empty. */
@@ -208,9 +211,10 @@ fun LazyListScope.questEntries(view: QuestView, entries: List<QuestEntry>, key: 
     entries.forEach { entry ->
         when (entry) {
             is QuestEntry.Title -> item(key = "$key-title-${entry.category}") {
-                Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 14.dp, bottom = 8.dp).animateItem(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 14.dp, bottom = 8.dp).animateItem(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(tr(entry.category.label), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Text(entry.count.toString(), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(entry.count.toString(), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (entry.category == QuestCategory.PHONE && view.state.quests.any { it.canRun && !it.enrolled }) JoinClock(view.state.enrollBlockedUntil)
                 }
             }
             is QuestEntry.Card -> item(key = "$key-${entry.quest.id}") { QuestCard(entry.quest, view, Modifier.animateItem().padding(bottom = 14.dp)) }
@@ -258,34 +262,15 @@ fun StartBar(view: QuestView, modifier: Modifier = Modifier) {
     }
 }
 
-/** Limits that come from Discord. The countdown runs every second so the wait is never a mystery. */
+/** Discord can turn quests off for an account. That stops everything here, so it is said in full. */
 @Composable
-fun DiscordLimits(state: SessionState, modifier: Modifier = Modifier) {
-    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    val until = maxOf(state.enrollBlockedUntil, state.suspendedUntil)
-    LaunchedEffect(until) {
-        while (until > now) {
-            delay(1000)
-            now = System.currentTimeMillis()
-        }
-    }
-    when {
-        state.suspendedUntil > now -> Notice(
-            tr("Discord paused quests for this account"),
-            tr("Quests are off until %s. nonquest cannot change this.", DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(state.suspendedUntil))),
-            modifier
-        )
-        state.enrollBlockedUntil > now -> Notice(
-            tr("Discord\u2019s join limit is reached"),
-            tr("You can join new quests in %s. Quests you already joined still run.", countdown(state.enrollBlockedUntil - now)),
-            modifier
-        )
-    }
-}
-
-private fun countdown(millis: Long): String {
-    val seconds = millis / 1000
-    return if (seconds >= 3600) "%d:%02d:%02d".format(seconds / 3600, seconds % 3600 / 60, seconds % 60) else "%d:%02d".format(seconds / 60, seconds % 60)
+fun SuspensionNotice(state: SessionState, modifier: Modifier = Modifier) {
+    if (millisUntil(state.suspendedUntil) == 0L) return
+    Notice(
+        tr("Discord paused quests for this account"),
+        tr("Quests are off until %s. nonquest cannot change this.", DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(state.suspendedUntil))),
+        modifier
+    )
 }
 
 @Composable
@@ -318,7 +303,7 @@ fun QueueCard(view: QuestView, modifier: Modifier = Modifier) {
         )
     }
     val time = tr("%s of %s, %s left", elapsedLabel(view.currentValue), durationLabel(quest.target), durationLabel((quest.target - view.currentValue).coerceAtLeast(0.0)))
-    val line = listOfNotNull(if (running) time else "${tr("Paused")}. $time", queue.notice?.let { tr(it) }).joinToString("\n")
+    val line = if (view.joining) tr("Starts when the other quests are joined.") else listOfNotNull(if (running) time else "${tr("Paused")}. $time", queue.notice?.let { tr(it) }).joinToString("\n")
     QuestCardFrame(quest, view.state.nitro, view.runningShare ?: 0f, line, modifier, coverHeight = 150.dp, onOpen = { view.actions.onOpen(quest) }) {
         MainAction(if (running) tr("Pause") else tr("Resume"), if (running) Icons.Rounded.Pause else Icons.Rounded.PlayArrow) { if (running) view.desk.queue.pause() else view.desk.queue.resume() }
         IconAction(Icons.Rounded.SkipNext, tr("Skip"), onClick = view.desk.queue::skip)
@@ -336,7 +321,8 @@ fun NextRow(quest: Quest, view: QuestView, modifier: Modifier = Modifier) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 RewardTitle(quest, view.state.nitro, orb = true)
                 Text(quest.subtitle(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("${tr("In the queue")}, ${tr("%s left", durationLabel(quest.secondsLeft))}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                Text(
+                    if (quest.enrolled) "${tr("In the queue")}, ${tr("%s left", durationLabel(quest.secondsLeft))}" else if (view.queue.joining?.id == quest.id) tr("Joining") else "${tr("Not joined")}, ${durationLabel(quest.secondsLeft)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
             }
             Box {
                 IconButton({ menu = true }) { Icon(Icons.Rounded.MoreVert, contentDescription = tr("Options for %s", quest.subtitle()), tint = MaterialTheme.colorScheme.onSurfaceVariant) }

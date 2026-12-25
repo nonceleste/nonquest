@@ -12,12 +12,14 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Log
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebStorage
 import android.webkit.WebView
@@ -32,6 +34,7 @@ import com.nonquest.app.accounts.Account
 import com.nonquest.app.accounts.AccountStore
 import com.nonquest.app.quests.visibleAt
 import com.nonquest.app.queue.QuestApi
+import java.io.ByteArrayInputStream
 import java.util.UUID
 import kotlin.coroutines.resume
 import kotlinx.coroutines.CompletableDeferred
@@ -46,6 +49,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 
 enum class ClaimStep { FINDING, MARKED, PRESSED, MISSING }
 
@@ -74,6 +79,7 @@ class DiscordSession(private val app: Context, private val accounts: AccountStor
     private var crashedAt = -CRASH_PAUSE_MS
     private var parking: FrameLayout? = null
 
+    private val browserAgent by lazy { desktopSiteAgent(WebSettings.getDefaultUserAgent(app)) }
     private val engine by lazy { asset("engine.js") }
     private val layout by lazy { asset("layout.js") }
 
@@ -111,16 +117,26 @@ class DiscordSession(private val app: Context, private val accounts: AccountStor
         obtainPage()?.loadUrl(url)
     }
 
-    /** Kept only until Discord's sign-in page is there to take it, and never written down. */
-    private var token: String? = null
-    private var triedToken = false
+    /** Kept only until the blank sign-in page is there to take it, and never written down or logged. */
+    private val tokenSignIn = TokenSignIn()
+    val diagnostics = Diagnostics(mirror = if (BuildConfig.DEBUG) ({ Log.d("nonquest", it) }) else null)
     private val _tokenRefused = MutableStateFlow(false)
     val tokenRefused: StateFlow<Boolean> = _tokenRefused.asStateFlow()
 
     fun signInWith(token: String) {
-        this.token = requireNotNull(cleanToken(token))
+        val clean = requireNotNull(cleanToken(token))
+        val targetId = active.id
+        closePage()
+        val id = tokenSignIn.start(clean)
         _tokenRefused.value = false
-        open(DISCORD_LOGIN)
+        _state.value = SessionState(phase = SessionPhase.LOADING)
+        diagnostics.record(DiagEvent.SIGN_IN_START)
+        wipe(targetId) {
+            if (active.id == targetId && tokenSignIn.isCurrent(id)) {
+                diagnostics.record(DiagEvent.WIPED)
+                open(DISCORD_SIGN_IN)
+            }
+        }
     }
 
     /** Opens Discord's page at one quest and marks Discord's own button there. Only the user presses it. */
@@ -140,12 +156,25 @@ class DiscordSession(private val app: Context, private val accounts: AccountStor
         questToShow = null
     }
 
-    /** Set while a queue runs, so quests go on with the screen off or another app in front. */
-    var keepPageRunning = false
-        set(value) {
-            field = value
-            (_page.value as? DiscordWebView)?.keepRunning = value
-        }
+    private val keepers = PageKeepers { (_page.value as? DiscordWebView)?.keepRunning = it }
+
+    /** Set while a queue runs or a status shows, so both go on with the screen off or another app in front. */
+    fun keepPageRunning(keeper: PageKeeper, on: Boolean) = keepers.set(keeper, on)
+
+    /** Counts the loads of Discord's page. Each one starts without a status. */
+    private val _pageLoads = MutableStateFlow(0)
+    val pageLoads: StateFlow<Int> = _pageLoads.asStateFlow()
+
+    private val _statusReport = MutableStateFlow<PageMessage.Status?>(null)
+
+    /** What became of the last status. Null until the page answers. */
+    val statusReport: StateFlow<PageMessage.Status?> = _statusReport.asStateFlow()
+
+    /** Null takes the status away. False means the page is not ready for it yet. */
+    suspend fun showStatus(status: DiscordStatus?): Boolean {
+        _statusReport.value = null
+        return ask("window.__nonquestEngine?.status(${status?.let { Json.encodeToString(it) }})")
+    }
 
     fun ensureOpen() {
         if (_page.value?.url == null) open()
@@ -153,6 +182,7 @@ class DiscordSession(private val app: Context, private val accounts: AccountStor
 
     fun refresh() {
         if (_page.value?.url == null || _state.value.phase != SessionPhase.SIGNED_IN) {
+            if (_state.value.phase == SessionPhase.SIGNED_OUT) _tokenRefused.value = false
             open()
         } else {
             _state.update { it.copy(refreshing = true) }
@@ -204,7 +234,16 @@ class DiscordSession(private val app: Context, private val accounts: AccountStor
 
     override suspend fun watch(id: String, timestamp: Int) = request("watch", id, "{timestamp:$timestamp}")
 
-    override suspend fun beat(id: String, terminal: Boolean) = request("beat", id, "{terminal:$terminal}")
+    override suspend fun beat(id: String, terminal: Boolean): PageMessage.Reply {
+        val view = _page.value
+        val previous = view?.settings?.userAgentString
+        view?.settings?.userAgentString = DISCORD_APP_AGENT
+        return try {
+            request("beat", id, "{terminal:$terminal}")
+        } finally {
+            view?.settings?.userAgentString = previous ?: browserAgent
+        }
+    }
 
     override suspend fun reload() {
         val before = _state.value.syncedAt
@@ -273,7 +312,7 @@ class DiscordSession(private val app: Context, private val accounts: AccountStor
         }
     }
 
-    private fun wipe(id: String) {
+    private fun wipe(id: String, onDone: (() -> Unit)? = null) {
         val cookies: CookieManager
         if (supportsProfiles) {
             val profile = ProfileStore.getInstance().getOrCreateProfile(id)
@@ -283,7 +322,10 @@ class DiscordSession(private val app: Context, private val accounts: AccountStor
             WebStorage.getInstance().deleteAllData()
             cookies = CookieManager.getInstance()
         }
-        cookies.removeAllCookies { cookies.flush() }
+        cookies.removeAllCookies {
+            cookies.flush()
+            onDone?.invoke()
+        }
     }
 
     /** WebView refuses to delete a profile it has already opened, so the leftover files go at the next start. */
@@ -298,8 +340,7 @@ class DiscordSession(private val app: Context, private val accounts: AccountStor
 
     private fun closePage() {
         endClaim()
-        token = null
-        triedToken = false
+        tokenSignIn.cancel()
         _tokenRefused.value = false
         _page.value?.run {
             stopLoading()
@@ -325,6 +366,10 @@ class DiscordSession(private val app: Context, private val accounts: AccountStor
             _panelRequests.tryEmit(Unit)
             return
         }
+        if (message is PageMessage.Status) {
+            _statusReport.value = message
+            return
+        }
         if (message is PageMessage.Claim) {
             val step = ClaimStep.entries.find { it.name.equals(message.step, ignoreCase = true) } ?: return
             _claiming.update { if (it?.id == message.id) it.copy(step = step) else it }
@@ -332,11 +377,14 @@ class DiscordSession(private val app: Context, private val accounts: AccountStor
         }
         if (!online && message is PageMessage.Session && message.state == "unsupported") return
         val next = _state.value.reduce(message, System.currentTimeMillis())
-        if (triedToken && next.phase in setOf(SessionPhase.SIGNED_IN, SessionPhase.SIGNED_OUT)) {
-            triedToken = false
-            _tokenRefused.value = next.phase == SessionPhase.SIGNED_OUT
+        if (message is PageMessage.Session) diagnostics.record(DiagEvent.SESSION, next.phase.ordinal)
+        if (message is PageMessage.Error) diagnostics.record(DiagEvent.DISCORD_ERROR, message.status)
+        tokenSignIn.refused(message, next.phase)?.let { refused ->
+            _tokenRefused.value = refused
+            diagnostics.record(if (refused) DiagEvent.TOKEN_REFUSED else DiagEvent.TOKEN_OK)
         }
         if (next.phase == SessionPhase.SIGNED_IN) {
+            _tokenRefused.value = false
             accounts.change { update(active.id) { it.copy(signedIn = true, userName = next.userName, handle = next.handle, avatar = next.avatar, decoration = next.decoration, lastSyncedAt = next.syncedAt ?: it.lastSyncedAt) } }
             if (message is PageMessage.Quests) {
                 val shown = next.quests.visibleAt(System.currentTimeMillis())
@@ -363,7 +411,7 @@ class DiscordSession(private val app: Context, private val accounts: AccountStor
     private fun createPage(): WebView {
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
         return DiscordWebView(MutableContextWrapper(app)).apply {
-            keepRunning = keepPageRunning
+            keepRunning = keepers.any
             layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             val cookies = if (supportsProfiles) {
                 WebViewCompat.setProfile(this, active.id)
@@ -378,14 +426,13 @@ class DiscordSession(private val app: Context, private val accounts: AccountStor
                 allowFileAccess = false
                 allowContentAccess = false
                 useWideViewPort = true
-                userAgentString = desktopSiteAgent(WebSettings.getDefaultUserAgent(app))
+                userAgentString = browserAgent
             }
             WebViewCompat.addWebMessageListener(this, "nonquestBridge", setOf(DISCORD_ORIGIN)) { _, message, _, isMainFrame, _ ->
                 if (isMainFrame) PageMessage.parse(message.data)?.let(::receive)
             }
             if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-                WebViewCompat.addDocumentStartJavaScript(this, pageAgentScript(settings.userAgentString), setOf(DISCORD_ORIGIN))
-                settings.userAgentString = DISCORD_APP_AGENT
+                WebViewCompat.addDocumentStartJavaScript(this, pageAgentScript(browserAgent), setOf(DISCORD_ORIGIN))
                 WebViewCompat.addDocumentStartJavaScript(this, layout, setOf(DISCORD_ORIGIN))
             }
             webViewClient = Client()
@@ -394,6 +441,13 @@ class DiscordSession(private val app: Context, private val accounts: AccountStor
     }
 
     private inner class Client : WebViewClient() {
+        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+            if (request.isForMainFrame && request.url.toString().startsWith(DISCORD_SIGN_IN)) {
+                return WebResourceResponse("text/html", "UTF-8", 200, "OK", emptyMap(), ByteArrayInputStream("<!doctype html><html><body></body></html>".toByteArray()))
+            }
+            return null
+        }
+
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             if (!request.isForMainFrame || isDiscordPage(request.url.toString())) return false
             if (request.url.scheme == "https" && request.hasGesture()) openInBrowser(view, request.url)
@@ -407,31 +461,46 @@ class DiscordSession(private val app: Context, private val accounts: AccountStor
         }
 
         override fun onPageFinished(view: WebView, url: String?) {
-            token?.takeIf { url?.startsWith(DISCORD_LOGIN) == true }?.let {
-                token = null
-                triedToken = true
-                runOnDiscord(tokenScript(it))
+            if (url?.startsWith(DISCORD_SIGN_IN) == true) {
+                val pendingToken = tokenSignIn.take(url)
+                if (pendingToken != null) {
+                    diagnostics.record(DiagEvent.TOKEN_GIVEN)
+                    view.evaluateJavascript(tokenScript(pendingToken)) { result ->
+                        if (result != "\"ok\"" && tokenSignIn.failInjection()) {
+                            _tokenRefused.value = true
+                            diagnostics.record(DiagEvent.TOKEN_INJECT_FAILED)
+                            view.loadUrl(DISCORD_HOME)
+                        }
+                    }
+                } else {
+                    view.loadUrl(DISCORD_HOME)
+                }
                 return
             }
+            diagnostics.record(DiagEvent.PAGE_LOADED)
             _loading.value = false
             runOnDiscord(layout)
             (questToShow ?: _claiming.value?.id)?.let { runOnDiscord("window.__nonquestLayout?.showQuest('$it')") }
             questToShow = null
             runEngine()
+            _pageLoads.update { it + 1 }
         }
 
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
             if (request.isForMainFrame) {
+                diagnostics.record(DiagEvent.PAGE_ERROR, error.errorCode)
+                tokenSignIn.cancel()
                 _state.update { it.copy(phase = SessionPhase.IDLE, problem = NO_CONNECTION) }
             }
         }
 
         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+            diagnostics.record(DiagEvent.RENDERER_GONE)
             closePage()
             _state.update { it.copy(phase = SessionPhase.IDLE, problem = "Android closed the Discord page to free memory. Open it again.") }
             // A page that crashes right after it opened would only crash again.
             val now = SystemClock.elapsedRealtime()
-            if (keepPageRunning && now - crashedAt > CRASH_PAUSE_MS) open()
+            if (keepers.any && now - crashedAt > CRASH_PAUSE_MS) open()
             crashedAt = now
             return true
         }

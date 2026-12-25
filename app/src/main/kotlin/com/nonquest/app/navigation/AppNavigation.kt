@@ -1,6 +1,10 @@
 package com.nonquest.app.navigation
 
+import android.Manifest
+import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -50,13 +54,16 @@ import com.nonquest.app.accounts.Account
 import com.nonquest.app.accounts.AccountStore
 import com.nonquest.app.discord.DiscordSession
 import com.nonquest.app.discord.QUEST_HOME
+import com.nonquest.app.discord.SessionPhase
 import com.nonquest.app.i18n.tr
 import com.nonquest.app.notice.Battery
 import com.nonquest.app.notice.Destination
+import com.nonquest.app.notice.Notices
 import com.nonquest.app.quests.Quest
 import com.nonquest.app.quests.QuestFilter
 import com.nonquest.app.queue.QuestDesk
 import com.nonquest.app.queue.QueuePhase
+import com.nonquest.app.status.StatusDesk
 import com.nonquest.app.ui.common.GuideHost
 import com.nonquest.app.ui.common.LocalGuide
 import com.nonquest.app.ui.common.Motion
@@ -81,12 +88,17 @@ import com.nonquest.app.ui.quests.RenameDialog
 import com.nonquest.app.ui.quests.TokenDialog
 import com.nonquest.app.ui.quests.rememberQuestView
 import com.nonquest.app.ui.queue.QueueScreen
+import com.nonquest.app.ui.status.GamesPage
+import com.nonquest.app.ui.status.PromoteDialog
+import com.nonquest.app.ui.status.StatusPage
 import com.nonquest.app.ui.updates.UpdatesScreen
 import com.nonquest.app.ui.welcome.Onboarding
 import com.nonquest.app.update.Updater
 import kotlinx.coroutines.flow.MutableStateFlow
 
 private const val DISCORD_PAGE = "discord/page"
+private const val STATUS_PAGE = "status"
+private const val GAMES_PAGE = "status/games"
 
 private enum class Tab(val label: String, val selected: ImageVector, val unselected: ImageVector) {
     PROFILES("Profiles", Icons.Rounded.People, Icons.Outlined.People),
@@ -113,7 +125,7 @@ private fun exit(from: String?, to: String?, otherwise: ExitTransition): ExitTra
 }
 
 @Composable
-fun AppNavigation(session: DiscordSession, store: AccountStore, prefs: AppPrefs, desk: QuestDesk, updater: Updater, request: MutableStateFlow<Destination?>, splashGone: Boolean, introDone: Boolean, onWordmarkPlaced: (Rect) -> Unit) {
+fun AppNavigation(session: DiscordSession, store: AccountStore, prefs: AppPrefs, desk: QuestDesk, status: StatusDesk, updater: Updater, notices: Notices, request: MutableStateFlow<Destination?>, splashGone: Boolean, introDone: Boolean, onWordmarkPlaced: (Rect) -> Unit) {
     val nav = rememberNavController()
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route
@@ -142,6 +154,7 @@ fun AppNavigation(session: DiscordSession, store: AccountStore, prefs: AppPrefs,
     }
 
     fun signInWith(token: String) {
+        desk.queue.pause()
         session.signInWith(token)
         nav.navigate(DISCORD_PAGE) { launchSingleTop = true }
     }
@@ -187,7 +200,17 @@ fun AppNavigation(session: DiscordSession, store: AccountStore, prefs: AppPrefs,
         request.value = null
     }
     val running = questView.queue.phase == QueuePhase.RUNNING
-    LaunchedEffect(running) { if (running && !prefs.batteryAsked && !Battery.isExempt(context)) dialog = AccountDialog.Battery }
+    fun askForBattery() { if (!prefs.batteryAsked && !Battery.isExempt(context)) dialog = AccountDialog.Battery }
+    fun askForRest() { if (status.available && status.settings.value.promote == null) dialog = AccountDialog.Promote else askForBattery() }
+    val askForNotices = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { askForRest() }
+    LaunchedEffect(running) {
+        if (!running) return@LaunchedEffect
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !prefs.noticesAsked && !notices.allowed) {
+            prefs.noticesAsked = true
+            askForNotices.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else askForRest()
+    }
+    LaunchedEffect(state.phase) { if (state.phase == SessionPhase.SIGNED_OUT && dialog == AccountDialog.Promote) dialog = null }
     val update by updater.state.collectAsStateWithLifecycle()
     LaunchedEffect(updater) { updater.checkDaily() }
     // Rewards may have been claimed in the Discord app meanwhile.
@@ -231,7 +254,7 @@ fun AppNavigation(session: DiscordSession, store: AccountStore, prefs: AppPrefs,
                                 onWordmarkPlaced = onWordmarkPlaced
                             )
                             Place.PROFILE -> ProfilePage(
-                                accounts.active, state, questView,
+                                accounts.active, state, questView, status,
                                 canDelete = accounts.others.isNotEmpty(),
                                 actions = AccountActions(
                                     onOpen = { openPage() },
@@ -243,7 +266,8 @@ fun AppNavigation(session: DiscordSession, store: AccountStore, prefs: AppPrefs,
                                     onDelete = { dialog = AccountDialog.Delete(it) }
                                 ),
                                 onBack = { place = Place.LIST },
-                                onOpenQuests = ::showQuests
+                                onOpenQuests = ::showQuests,
+                                onOpenStatus = { nav.navigate(STATUS_PAGE) { launchSingleTop = true } }
                             )
                             Place.QUESTS -> QuestsPage(state, questView, focus, onFocused = { focus = null }, onBack = { place = Place.PROFILE })
                         }
@@ -251,13 +275,15 @@ fun AppNavigation(session: DiscordSession, store: AccountStore, prefs: AppPrefs,
                 }
                 composable(Tab.QUEUE.name) { QueueScreen(questView, onOpenQuests = { showQuests(null); openTab(Tab.PROFILES) }) }
                 composable(Tab.UPDATES.name) { UpdatesScreen(updater) }
-                composable(Tab.MORE.name) { MoreScreen { page -> nav.navigate(page.route) { launchSingleTop = true } } }
+                composable(Tab.MORE.name) { MoreScreen(notices) { page -> nav.navigate(page.route) { launchSingleTop = true } } }
                 composable(MorePage.APPEARANCE.route) { AppearancePage(prefs, ::back) }
-                composable(MorePage.QUESTS.route) { QuestSettingsPage(prefs, ::back) }
+                composable(MorePage.QUESTS.route) { QuestSettingsPage(prefs, notices, ::back) }
                 composable(MorePage.PRIVACY.route) { PrivacyPage(accounts.active.signedIn, { dialog = AccountDialog.SignOut }, ::back) }
                 composable(MorePage.HELP.route) { HelpPage(::back) }
                 composable(MorePage.PC.route) { PcPage(::back) }
                 composable(MorePage.ABOUT.route) { AboutPage(::openPc, ::back) }
+                composable(STATUS_PAGE) { StatusPage(status, onPickGame = { nav.navigate(GAMES_PAGE) { launchSingleTop = true } }, ::back) }
+                composable(GAMES_PAGE) { GamesPage(status, ::back) }
                 composable(DISCORD_PAGE) { DiscordPageScreen(session, desk, prefs, ::openRewards, ::back) }
             }
             if (showBar) {
@@ -282,7 +308,7 @@ fun AppNavigation(session: DiscordSession, store: AccountStore, prefs: AppPrefs,
         null -> Unit
         AccountDialog.Add -> if (session.supportsProfiles) {
             NewProfileDialog(
-                initial = accounts.suggestedName(),
+                suggested = accounts.suggestedName(),
                 onConfirm = { name, token -> dismiss(); desk.queue.pause(); session.addAccount(name); place = Place.PROFILE; if (token == null) openPage() else signInWith(token) },
                 onDismiss = dismiss
             )
@@ -295,6 +321,11 @@ fun AppNavigation(session: DiscordSession, store: AccountStore, prefs: AppPrefs,
                 onDismiss = dismiss,
                 cancel = false
             )
+        }
+        AccountDialog.Promote -> PromoteDialog { yes ->
+            dismiss()
+            if (state.phase == SessionPhase.SIGNED_IN) status.edit { it.copy(accepted = it.accepted || yes, promote = yes) }
+            askForBattery()
         }
         AccountDialog.Battery -> ConfirmDialog(
             title = tr("Keep running with the screen off?"),
@@ -339,6 +370,7 @@ fun AppNavigation(session: DiscordSession, store: AccountStore, prefs: AppPrefs,
 private sealed interface AccountDialog {
     data object Add : AccountDialog
     data object SignOut : AccountDialog
+    data object Promote : AccountDialog
     data object Battery : AccountDialog
     data object Token : AccountDialog
     data class Rename(val account: Account) : AccountDialog

@@ -20,10 +20,18 @@ const raw = (overrides = {}) => ({
   ...overrides
 });
 
-function runPage({ path = '/channels/@me', user = { id: '42', username: 'tester' }, get, post = () => {}, changed = false, channels = [] }) {
+function runPage({ path = '/channels/@me', user = { id: '42', username: 'tester' }, get, post = () => {}, changed = false, channels = [], sharing = true }) {
   const messages = [];
   const state = { user };
-  const users = { getCurrentUser: () => state.user, getUser() {} };
+  const discord = { actions: [], shown: [], listeners: {} };
+  const dispatcher = {
+    async dispatch(action) {
+      discord.actions.push(action);
+      if (sharing) discord.shown = action.activity ? [action.activity] : [];
+    },
+    subscribe(name, run) { discord.listeners[name] = run; }
+  };
+  const users = { getCurrentUser: () => state.user, getUser() {}, _dispatcher: dispatcher };
   const api = { get, post, put() {}, patch() {}, del() {} };
   const modules = {
     trap: { get exports() { throw new Error('module trap'); } },
@@ -31,17 +39,19 @@ function runPage({ path = '/channels/@me', user = { id: '42', username: 'tester'
     superagent: { exports: { ...api, get: () => assert.fail('wrong client'), Request() {}, agent() {} } },
     users: { exports: { A: users } },
     api: { exports: { Bo: api } },
+    presence: { exports: { A: { getLocalPresence: () => ({ activities: discord.shown }) } } },
     channels: { exports: { A: { getSortedPrivateChannels: () => channels } } }
   };
   const window = {
     nonquestBridge: { postMessage: (value) => messages.push(JSON.parse(value)) },
     webpackChunkdiscord_app: { push: ([, , run]) => { for (const c of changed ? [{}] : [{}, modules, { decoy: { exports: {} } }]) run({ c }); }, pop() {} }
   };
-  const page = { now: 0, location: { pathname: path }, next: null, state };
+  const timers = [];
+  const page = { now: 0, location: { pathname: path }, get next() { return timers.at(-1) || null; }, timers, state };
   const clock = class extends Date { static now() { return page.now; } };
-  const context = vm.createContext({ window, location: page.location, setTimeout: (run) => { page.next = run; }, Date: clock, JSON, BigInt });
+  const context = vm.createContext({ window, location: page.location, setTimeout: (run) => { timers.push(run); }, Date: clock, JSON, BigInt });
   vm.runInContext(build(), context);
-  return { messages, page, engine: window.__nonquestEngine };
+  return { messages, page, discord, engine: window.__nonquestEngine };
 }
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
@@ -119,6 +129,18 @@ test('drops malformed quests and rejects a malformed response', () => {
 test('reports a signed out page without looking for modules', () => {
   const { messages } = runPage({ path: '/login', get: () => assert.fail('must not request') });
   assert.deepEqual(messages, [{ type: 'session', state: 'signed_out' }]);
+});
+
+test('reports signed_out when a signed-in page navigates to /login', async () => {
+  const { messages, page } = runPage({ get: async ({ url }) => (url === '/quests/@me' ? { body: { quests: [] } } : { body: { balance: 0 } }) });
+  await settle();
+  assert.equal(messages[0].state, 'signed_in');
+  page.location.pathname = '/login';
+  const watch = page.timers[0];
+  watch();
+  const pollNext = page.timers.at(-1);
+  pollNext();
+  assert.equal(messages.filter((m) => m.state === 'signed_out').length, 1);
 });
 
 test('reads the account and quests once signed in', async () => {
@@ -257,4 +279,92 @@ test('sends the picture and decoration Discord shows for the account', async () 
   const odd = await session({ avatar: '../x', avatarDecorationData: { asset: '../y' } });
   assert.match(odd.avatar, /embed\/avatars\/\d\.png$/);
   assert.equal(odd.decoration, '');
+});
+
+const wantedStatus = (extra = {}) => ({ applicationId: '123456789012345678', type: 0, name: 'Harbor Kings', details: 'Chapter 2', state: 'x', start: 1000, ...extra });
+const plain = (value) => JSON.parse(JSON.stringify(value));
+const statusPage = async (options = {}) => {
+  const page = runPage({ get: async () => ({ body: { quests: [] } }), ...options });
+  await settle();
+  return page;
+};
+
+test('shows a status through Discord\'s own activities and takes it away again', async () => {
+  const { messages, discord, engine } = await statusPage();
+  assert.equal(engine.status(wantedStatus({ buttons: [{ label: 'Open', url: 'https://example.com/a' }, { label: 'More', url: 'https://example.com/b' }] })), true);
+  await settle();
+  assert.deepEqual(plain(discord.actions), [{
+    type: 'LOCAL_ACTIVITY_UPDATE', socketId: 'nonquest', applicationId: '123456789012345678',
+    activity: {
+      application_id: '123456789012345678', type: 0, name: 'Harbor Kings', details: 'Chapter 2', state: 'x\u200b', timestamps: { start: 1000 },
+      buttons: ['Open', 'More'], metadata: { button_urls: ['https://example.com/a', 'https://example.com/b'] }
+    }
+  }]);
+  assert.deepEqual(messages.at(-1), { type: 'status', state: 'shown', imageRefused: false });
+  assert.equal(engine.status(null), true);
+  assert.equal(discord.actions.at(-1).activity, null);
+  engine.status(null);
+  assert.equal(discord.actions.length, 2);
+});
+
+test('a status waits for the sign in and refuses what Discord cannot take', async () => {
+  const out = runPage({ user: null, get: async () => ({}) });
+  assert.equal(out.engine.status(wantedStatus()), false);
+  assert.equal(out.engine.status(null), true);
+  const { messages, discord, engine } = await statusPage();
+  for (const wrong of [{ applicationId: 'abc' }, { type: 1 }, { name: ' ' }]) {
+    engine.status(wantedStatus(wrong));
+    assert.equal(messages.at(-1).state, 'failed');
+  }
+  assert.equal(discord.actions.length, 0);
+});
+
+test('says when Discord keeps the status hidden', async () => {
+  const { messages, engine } = await statusPage({ sharing: false });
+  engine.status(wantedStatus());
+  await settle();
+  assert.equal(messages.at(-1).state, 'hidden');
+});
+
+test('gives Discord the address of a picture once and goes on without a refused one', async () => {
+  const posts = [];
+  const post = async (request) => {
+    posts.push(plain(request));
+    if (request.body.urls[0].includes('bad')) throw { status: 400 };
+    return { body: [{ url: request.body.urls[0], external_asset_path: 'external/abc/https/example.com/a.png' }] };
+  };
+  const { messages, discord, engine } = await statusPage({ post });
+  for (const state of ['one', 'two']) {
+    engine.status(wantedStatus({ image: 'https://example.com/a.png', imageText: 'Cover', state }));
+    await settle();
+  }
+  assert.deepEqual(posts, [{ url: '/applications/123456789012345678/external-assets', body: { urls: ['https://example.com/a.png'] } }]);
+  assert.deepEqual(plain(discord.shown[0].assets), { large_image: 'mp:external/abc/https/example.com/a.png', large_text: 'Cover' });
+  engine.status(wantedStatus({ image: 'https://example.com/bad.png' }));
+  await settle();
+  assert.equal(discord.shown[0].assets, undefined);
+  assert.deepEqual(messages.at(-1), { type: 'status', state: 'shown', imageRefused: true });
+});
+
+test('a slow picture never brings back an old status', async () => {
+  let answer;
+  const { discord, engine } = await statusPage({ post: () => new Promise((resolve) => { answer = resolve; }) });
+  engine.status(wantedStatus({ image: 'https://example.com/a.png' }));
+  engine.status(null);
+  answer({ body: [{ external_asset_path: 'external/a' }] });
+  await settle();
+  assert.deepEqual(discord.shown, []);
+});
+
+test('a new connection gets the status again, but another account does not', async () => {
+  const { page, discord, engine } = await statusPage();
+  engine.status(wantedStatus());
+  await settle();
+  discord.listeners.CONNECTION_OPEN();
+  await settle();
+  assert.equal(discord.actions.length, 2);
+  page.state.user = { id: '43', username: 'other' };
+  discord.listeners.CONNECTION_OPEN();
+  await settle();
+  assert.equal(discord.actions.length, 2);
 });

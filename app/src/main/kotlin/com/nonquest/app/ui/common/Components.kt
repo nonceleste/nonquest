@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -116,7 +117,7 @@ fun SubPageScaffold(title: String, onBack: () -> Unit, content: @Composable Colu
         }
     ) { padding ->
         val scroll = rememberScrollState()
-        Box(Modifier.fillMaxSize().padding(padding)) {
+        Box(Modifier.fillMaxSize().padding(padding).imePadding()) {
             // The last lines must be able to scroll out from under the button.
             Column(Modifier.fillMaxSize().verticalScroll(scroll).navigationBarsPadding().padding(bottom = if (scroll.maxValue > 0) 64.dp else 0.dp), content = content)
             BackToTop(scroll, Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(16.dp))

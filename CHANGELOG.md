@@ -1,5 +1,28 @@
 # Changelog
 
+## 1.1.0
+
+New
+
+- nonquest joins every picked quest first and only then runs them. Quests that still wait for Discord's join limit are no longer shown as paused
+- The queue shows the steps join, run, and claim, with the pictures of the waiting quests. Tap them to see all or to take some out
+- The message Discord sends for unusual quest activity is part of the terms, in the app and in the README
+- Your Discord status can show nonquest while quests run. nonquest asks once for each profile
+- A Discord status with your own game, the game you play, your own picture, and buttons
+- Steps to get a token, with a command to copy
+
+Better
+
+- Notifications can be allowed when the first queue starts, and later under More. Before, only the welcome screens asked
+- More names what your phone does not allow yet
+- The join limit is a small clock beside the quests that need it
+- One row for sorting, picking several quests, and filtering
+
+Fixed
+
+- A joined quest starts at once while others wait for the join limit
+- The help no longer says that Watch quests are without risk
+
 ## 1.0.0
 
 First stable version.

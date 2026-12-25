@@ -19,8 +19,11 @@ android {
         applicationId = "com.nonquest.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "1.0.0"
+        versionCode = 6
+        versionName = "1.1.0"
+        val applicationId = localProps.getProperty("DISCORD_APPLICATION_ID", "").trim()
+        require(applicationId.all(Char::isDigit)) { "DISCORD_APPLICATION_ID must be a number" }
+        buildConfigField("String", "DISCORD_APPLICATION_ID", "\"$applicationId\"")
     }
 
     signingConfigs {

@@ -39,6 +39,7 @@ flowchart LR
 
 ## Rules
 
+- The queue joins every quest before it runs one. A quest that Discord has not accepted never counts as running or next.
 - Kotlin owns the queue. The engine runs one task at a time and reports results, so two queues can never run.
 - Only `discord/` knows about the WebView. Only `engine/src` knows about Discord's internal modules.
 - The bridge accepts messages from the main frame of `https://discord.com` only. Each message is typed and validated. Unknown messages are rejected.

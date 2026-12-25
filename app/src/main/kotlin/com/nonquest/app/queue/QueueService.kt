@@ -99,6 +99,11 @@ class QueueService : Service() {
         val quest = app.session.state.value.quests.find { it.id == item?.id }
         val builder = app.notices.builder(Channel.PROGRESS, Destination.QUEUE).setOngoing(true).setSilent(true).setOnlyAlertOnce(true).setShowWhen(false)
             .addAction(0, tr("Pause"), action(ACTION_PAUSE))
+        val state = app.session.state.value
+        if (queue.isJoining(state.quests, state.enrollBlockedUntil > System.currentTimeMillis())) {
+            val (joined, total) = queue.joined(state.quests)
+            return app.notices.card(builder, tr("Joining quests"), tr("%s of %s joined", joined, total), R.color.notif_timer_calm)
+        }
         if (quest == null || item == null) return app.notices.card(builder, tr("Starting the queue"), "nonquest", R.color.notif_timer_calm)
         val value = maxOf(item.value, quest.progress)
         val left = quest.target - value
