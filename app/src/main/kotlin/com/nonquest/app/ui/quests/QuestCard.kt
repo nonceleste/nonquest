@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -89,7 +90,7 @@ import com.nonquest.app.ui.common.pressClickable
 
 private val NitroPill = Color(0xFF8B2A93)
 val DoneGreen = Color(0xFF23A55A)
-private val SoftWhite = Color(0xFFC9CCD6)
+val PlateInk = Color(0xFFC9CCD6)
 
 /** Discord gives white logos, so they need a dark plate in the light theme too. */
 private val LogoPlate = Color(0xFF131313)
@@ -115,7 +116,7 @@ fun QuestCardFrame(quest: Quest, nitro: Boolean, share: Float, line: String, mod
         Column(Modifier.fillMaxWidth().background(LogoPlate).padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Box(Modifier.weight(1f)) { GameLogo(quest, Modifier.height(36.dp).widthIn(max = 160.dp), Alignment.CenterStart) }
-                if (!quest.completed) quest.endLabel()?.let { Text(it.replaceFirstChar(Char::uppercase), color = SoftWhite, style = MaterialTheme.typography.bodySmall, maxLines = 1) }
+                if (!quest.completed) quest.endLabel()?.let { Text(it.replaceFirstChar(Char::uppercase), color = PlateInk, style = MaterialTheme.typography.bodySmall, maxLines = 1) }
             }
             if (quest.publisher.isNotBlank()) Publisher(quest.publisher)
         }
@@ -146,7 +147,7 @@ fun GameLogo(quest: Quest, modifier: Modifier, alignment: Alignment) {
 
 @Composable
 private fun Publisher(name: String) = Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-    Text(tr("Promoted by"), color = SoftWhite, style = MaterialTheme.typography.bodySmall, maxLines = 1)
+    Text(tr("Promoted by"), color = PlateInk, style = MaterialTheme.typography.bodySmall, maxLines = 1)
     Icon(Icons.Rounded.Verified, contentDescription = null, tint = DoneGreen, modifier = Modifier.size(16.dp))
     Text(name, color = Color.White, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
@@ -229,7 +230,7 @@ fun QuestCard(quest: Quest, view: QuestView, modifier: Modifier = Modifier) {
     val runnable = quest.canRun && (queued == null || queued.status == ItemStatus.FAILED)
     val picked = quest.id in view.selected
     val share = maxOf(quest.fraction, queued?.takeIf { quest.target > 0 }?.let { (it.value / quest.target).toFloat() } ?: 0f)
-    QuestCardFrame(quest, view.state.nitro, share, queued?.label(quest) ?: quest.statusLine(view.state.nitro), modifier, picked = picked && runnable, onOpen = { actions.onOpen(quest) }) {
+    QuestCardFrame(quest, view.state.nitro, share, queued?.label(quest) ?: quest.statusLine(view.state.nitro, view.speed), modifier, picked = picked && runnable, onOpen = { actions.onOpen(quest) }) {
         when {
             quest.readyToClaim -> MainAction(tr("Claim"), Icons.Rounded.Redeem) { actions.onClaim(quest) }
             quest.claimed -> MainAction(tr("See the reward"), Icons.Rounded.Redeem, primary = false) { actions.onOpen(quest) }
@@ -239,6 +240,8 @@ fun QuestCard(quest: Quest, view: QuestView, modifier: Modifier = Modifier) {
                 }
                 MainAction(if (queued != null) tr("Try again") else if (view.queue.isOpen) tr("Add") else tr("Start"), if (queued != null) Icons.Rounded.Refresh else if (view.queue.isOpen) Icons.Rounded.Add else Icons.Rounded.PlayArrow) { view.desk.start(quest); view.onStarted() }
             }
+            quest.runsActivity && quest.enrolled -> MainAction(tr("Run the activity"), Icons.Rounded.PlayArrow) { view.desk.activities.ask(quest) }
+            quest.runsActivity -> MainAction(tr("Join on Discord"), discordIcon(), primary = false) { actions.onOpen(quest) }
             quest.canRun -> MainAction(tr("See the queue"), Icons.Rounded.VideoLibrary, primary = false, onClick = view.onStarted)
             else -> MainAction(if (quest.enrolled) tr("Open on Discord") else tr("Join on Discord"), discordIcon(), primary = false) { actions.onExplain(quest) }
         }
@@ -284,20 +287,27 @@ private val WalletInk = Color(0xFFD9CCF2)
 
 /** An open quest as one wide picture: the game on the left, what it gives and how far it is on the right. */
 @Composable
-fun QuestBanner(quest: Quest, view: QuestView, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val share = maxOf(quest.fraction, view.shareOf(quest))
-    Box(modifier.fillMaxWidth().height(92.dp).pressClickable(onClick = onClick).clip(RoundedCornerShape(16.dp))) {
-        QuestPicture(quest.hero.ifBlank { quest.picture }, Modifier.fillMaxHeight().fillMaxWidth(0.52f), CoverFocus)
-        Box(Modifier.fillMaxHeight().fillMaxWidth(0.52f).background(Color.Black.copy(alpha = 0.4f)))
-        Box(Modifier.align(Alignment.CenterEnd).fillMaxHeight().fillMaxWidth(0.56f).background(LogoPlate, SlantedStart))
-        Row(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(32.dp)) {
+fun QuestBanner(quest: Quest, view: QuestView, modifier: Modifier = Modifier, onClick: () -> Unit) =
+    WideBanner(quest, quest.title(view.state.nitro), modifier, maxOf(quest.fraction, view.shareOf(quest)), onClick) { PlateLine(quest.shortLine()) }
+
+/** [lines] stand below the reward. */
+@Composable
+fun WideBanner(quest: Quest, reward: String, modifier: Modifier = Modifier, share: Float = 0f, onClick: () -> Unit, lines: @Composable () -> Unit) {
+    Box(modifier.fillMaxWidth().pressClickable(onClick = onClick).clip(RoundedCornerShape(16.dp))) {
+        Box(Modifier.matchParentSize()) {
+            QuestPicture(quest.hero.ifBlank { quest.picture }, Modifier.fillMaxHeight().fillMaxWidth(0.52f), CoverFocus)
+            Box(Modifier.fillMaxHeight().fillMaxWidth(0.52f).background(Color.Black.copy(alpha = 0.4f)))
+            Box(Modifier.align(Alignment.CenterEnd).fillMaxHeight().fillMaxWidth(0.56f).background(LogoPlate, SlantedStart))
+        }
+        // Large text makes the banner taller instead of being cut off.
+        Row(Modifier.fillMaxWidth().heightIn(min = 92.dp).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(32.dp)) {
             Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) { GameLogo(quest, Modifier.height(46.dp).widthIn(max = 128.dp), Alignment.CenterStart) }
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     if (quest.orbs > 0) OrbIcon(18.dp)
-                    Text(quest.title(view.state.nitro), color = Color.White, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.End, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(reward, color = Color.White, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.End, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
-                Text(quest.shortLine(), color = SoftWhite, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                lines()
             }
         }
         if (share > 0f) Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(4.dp).background(Color.White.copy(alpha = 0.18f))) {
@@ -306,11 +316,17 @@ fun QuestBanner(quest: Quest, view: QuestView, modifier: Modifier = Modifier, on
     }
 }
 
+/** One line on the dark plate of a [WideBanner], which stays dark in the light theme. */
+@Composable
+fun PlateLine(text: String, color: Color = PlateInk, weight: FontWeight? = null) =
+    Text(text, color = color, style = MaterialTheme.typography.bodySmall, fontWeight = weight, maxLines = 1, overflow = TextOverflow.Ellipsis)
+
 private fun Quest.shortLine(): String {
     val kind = taskKind?.let { tr(it.label) }
     return when {
         progress > 0 && target > 0 -> tr("%s of %s", elapsedLabel(progress), durationLabel(target))
         needsConsole -> tr("Needs a console")
+        runsActivity -> tr("Activity")
         !canRun || kind == null -> tr("Needs the game")
         else -> "$kind, ${durationLabel(target)}"
     }

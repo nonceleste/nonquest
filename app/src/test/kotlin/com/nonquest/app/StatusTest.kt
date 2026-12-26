@@ -15,6 +15,9 @@ import com.nonquest.app.status.ShownGame
 import com.nonquest.app.status.StatusKind
 import com.nonquest.app.status.StatusPhase
 import com.nonquest.app.status.StatusSettings
+import com.nonquest.app.status.StatusSource
+import com.nonquest.app.status.dropIndex
+import com.nonquest.app.status.moved
 import com.nonquest.app.status.cleanLink
 import com.nonquest.app.status.minZoom
 import com.nonquest.app.status.moved
@@ -65,6 +68,40 @@ class StatusTest {
         assertTrue(status.image.endsWith("nonquest-icon-1024.png"))
         assertEquals(listOf(NONQUEST_BUTTON), status.buttons)
         assertEquals(StatusPhase.STARTING, phaseOf(agreed, false, status, null))
+    }
+
+    @Test
+    fun theFirstSourceWithSomethingShows() {
+        val game = ShownGame(GameStatus(name = "Open game"), 1)
+        val song = ShownGame(GameStatus(name = "Player"), 2)
+        val own = StatusSettings(enabled = true, accepted = true, promote = true, game = GameStatus(name = "Mine"))
+        fun name(settings: StatusSettings, playing: ShownGame? = game, heard: ShownGame? = song, quests: Long? = 3) = settings.choose(playing, heard, quests, 4).game.name
+        assertEquals("Open game", name(own))
+        assertEquals("Player", name(own, playing = null))
+        assertEquals("Mine", name(own, null, null))
+        assertEquals("Player", name(own.copy(order = listOf(StatusSource.MUSIC, StatusSource.GAME, StatusSource.QUEST))))
+        val questsFirst = own.copy(order = listOf(StatusSource.QUEST, StatusSource.GAME, StatusSource.MUSIC))
+        assertEquals("nonquest", name(questsFirst))
+        assertEquals(StatusSource.QUEST, questsFirst.choose(game, song, 3, 4).source)
+        assertEquals("Open game", name(questsFirst, quests = null))
+        assertEquals("nonquest", name(own.copy(game = GameStatus()), null, null))
+        assertEquals("", name(own.copy(showGame = false, promote = false), null, null))
+        assertFalse(own.copy(showGame = false, detectGames = true).run { isComplete || followsGames })
+        assertEquals(listOf(StatusSource.MUSIC, StatusSource.GAME, StatusSource.QUEST), StatusSettings(order = listOf(StatusSource.MUSIC)).ranking)
+    }
+
+    @Test
+    fun aDraggedRowTakesThePlaceItCoversHalfOf() {
+        val heights = listOf(100, 60, 100)
+        assertEquals(0, dropIndex(heights, 0, 29f))
+        assertEquals(1, dropIndex(heights, 0, 31f))
+        assertEquals(2, dropIndex(heights, 0, 111f))
+        assertEquals(2, dropIndex(heights, 0, 900f))
+        assertEquals(0, dropIndex(heights, 2, -900f))
+        assertEquals(1, dropIndex(heights, 2, -31f))
+        assertEquals(0, dropIndex(heights, 0, -50f))
+        assertEquals(listOf("b", "c", "a"), listOf("a", "b", "c").moved(0, 2))
+        assertEquals(listOf("c", "a", "b"), listOf("a", "b", "c").moved(2, 0))
     }
 
     @Test

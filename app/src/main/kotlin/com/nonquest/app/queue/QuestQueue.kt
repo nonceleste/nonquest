@@ -8,11 +8,16 @@ import com.nonquest.app.quests.HEARTBEAT_TASKS
 import com.nonquest.app.quests.Quest
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 interface QuestApi {
     val state: StateFlow<SessionState>
@@ -22,12 +27,14 @@ interface QuestApi {
     suspend fun reload()
 }
 
-/** Joins every quest first, then runs one at a time in real time. Questku's logic, except that nothing is sent faster than Discord would count it. */
+/** Joins every quest first, then runs one at a time in real time. Only videos can run faster, by the speed the user picked. */
 class QuestQueue(
     private val api: QuestApi,
     private val scope: CoroutineScope,
     private val clock: () -> Long,
-    private val save: (QueueState) -> Unit
+    private val save: (QueueState) -> Unit,
+    private val videoSpeed: () -> Int = { 1 },
+    private val sleep: suspend (Long) -> Unit = ::delay
 ) {
     private val _state = MutableStateFlow(QueueState())
     val state: StateFlow<QueueState> = _state.asStateFlow()
@@ -151,6 +158,7 @@ class QuestQueue(
             val quest = _state.value.next(api.state.value.quests) ?: break
             mark(quest.id, ItemStatus.RUNNING)
             val problem = if (quest.task in HEARTBEAT_TASKS) beat(quest) else watch(quest)
+            currentCoroutineContext().ensureActive()
             STOPS[problem]?.let { return hold(it) }
             mark(quest.id, if (problem == null) ItemStatus.DONE else ItemStatus.FAILED, problem)
             api.reload()
@@ -173,7 +181,7 @@ class QuestQueue(
             if (problem == UNSEEN) unseen += quest.id
             val waits = problem == null || problem == LIMITED || problem == UNSEEN
             mark(quest.id, if (waits) ItemStatus.WAITING else ItemStatus.FAILED, problem.takeIf { !waits })
-            if (toJoin(unseen) != null) delay(JOIN_GAP_MS)
+            if (toJoin(unseen) != null) sleep(JOIN_GAP_MS)
         }
     }
 
@@ -189,7 +197,7 @@ class QuestQueue(
             val reply = request()
             if (reply.status != 0) return reply
             if (clock() >= giveUpAt) return null
-            delay(OFFLINE_RETRY_MS)
+            sleep(OFFLINE_RETRY_MS)
         }
     }
 
@@ -224,11 +232,16 @@ class QuestQueue(
         val target = quest.target.coerceAtMost(MAX_WATCH_SEC).toInt()
         val known = _state.value.running?.value ?: 0.0
         var at = maxOf(quest.progress, known).toInt().coerceIn(0, target)
+        var refused = false
         var errors = 0
         report(quest.id, at.toDouble())
         while (true) {
-            val step = minOf(WATCH_STEP_SEC, target - at).coerceAtLeast(1)
-            delay(step * 1000L)
+            val speed = if (refused) 1 else videoSpeed().coerceIn(1, MAX_VIDEO_SPEED)
+            _state.value = _state.value.update(quest.id) { it.copy(speed = speed, slowed = refused) }
+            val remaining = (target - at).coerceAtLeast(1)
+            val waitSec = minOf(WATCH_STEP_SEC, (remaining + speed - 1) / speed)
+            val step = minOf(remaining, waitSec * speed)
+            sleep(waitSec * 1000L)
             val next = minOf(target, at + step)
             val reply = answered { api.watch(quest.id, next) } ?: return OFFLINE
             when {
@@ -240,46 +253,81 @@ class QuestQueue(
                     if (at >= target) return confirm(quest.id) { it.completed }
                 }
                 reply.status == 401 -> return SIGNED_OUT
-                reply.status == 429 -> delay(reply.retryAfter.coerceIn(5, 600) * 1000L)
+                reply.captcha -> return CAPTCHA_FINISH_NOTICE
+                reply.status == 403 -> return failure(reply)
+                reply.status == 400 && speed > 1 -> {
+                    refused = true
+                    errors = 0
+                }
+                reply.status == 429 -> sleep(reply.retryAfter.coerceIn(5, 600) * 1000L)
                 ++errors > MAX_WATCH_ERRORS -> return failure(reply)
-                else -> delay(RETRY_MS)
+                else -> sleep(RETRY_MS)
             }
         }
     }
 
     /** Discord times these itself, so only its answers move the progress. */
     private suspend fun beat(quest: Quest): String? {
+        val owner = api.state.value.userId
         val target = quest.target.coerceAtMost(MAX_WATCH_SEC)
         var value = maxOf(quest.progress, _state.value.running?.value ?: 0.0)
         var errors = 0
         var stalled = 0
+        var sessionOpen = false
         report(quest.id, value)
-        while (true) {
-            val reply = answered { api.beat(quest.id, false) } ?: return OFFLINE
-            when {
-                reply.completed -> return null
-                reply.ok -> {
-                    errors = 0
-                    stalled = if (reply.value > value) 0 else stalled + 1
-                    value = maxOf(value, reply.value)
-                    report(quest.id, value)
-                    if (value >= target) {
-                        answered { api.beat(quest.id, true) } ?: return OFFLINE
-                        return confirm(quest.id) { it.completed }
+        try {
+            while (true) {
+                val reply = answered { api.beat(quest.id, false) } ?: return OFFLINE
+                when {
+                    reply.completed -> {
+                        sessionOpen = false
+                        return null
                     }
-                    if (stalled >= MAX_STALLED_BEATS) return NOT_COUNTED_NOTICE
+                    reply.ok -> {
+                        sessionOpen = true
+                        errors = 0
+                        stalled = if (reply.value > value) 0 else stalled + 1
+                        value = maxOf(value, reply.value)
+                        report(quest.id, value)
+                        if (value >= target) {
+                            val closed = answered { api.beat(quest.id, true) } ?: return OFFLINE
+                            sessionOpen = false
+                            if (closed.status == 401) {
+                                mark(quest.id, ItemStatus.FAILED, REFUSED_NOTICE)
+                                return SIGNED_OUT
+                            }
+                            return confirm(quest.id) { it.completed }
+                        }
+                        if (stalled >= MAX_STALLED_BEATS) return NOT_COUNTED_NOTICE
+                    }
+                    reply.status == 401 -> {
+                        sessionOpen = false
+                        mark(quest.id, ItemStatus.FAILED, REFUSED_NOTICE)
+                        return SIGNED_OUT
+                    }
+                    reply.captcha -> return CAPTCHA_FINISH_NOTICE
+                    reply.status == 403 -> {
+                        sessionOpen = false
+                        return REFUSED_NOTICE
+                    }
+                    reply.status == 404 -> {
+                        sessionOpen = false
+                        return failure(reply)
+                    }
+                    reply.status == 429 -> {
+                        sleep(reply.retryAfter.coerceIn(5, 600) * 1000L)
+                        continue
+                    }
+                    ++errors > MAX_WATCH_ERRORS -> return failure(reply)
                 }
-                // Discord's client signs itself out on a 401. Marked as failed, or the next resume would send it again.
-                reply.status == 401 -> {
-                    mark(quest.id, ItemStatus.FAILED, REFUSED_NOTICE)
-                    return SIGNED_OUT
-                }
-                reply.status == 403 -> return REFUSED_NOTICE
-                reply.status == 404 -> return failure(reply)
-                reply.status == 429 -> delay(reply.retryAfter.coerceIn(5, 600) * 1000L)
-                ++errors > MAX_WATCH_ERRORS -> return failure(reply)
+                sleep(BEAT_MS)
             }
-            delay(BEAT_MS)
+        } finally {
+            if (sessionOpen && api.state.value.userId == owner) {
+                withContext(NonCancellable) {
+                    runCatching { withTimeoutOrNull(TERMINAL_CLOSE_MS) { api.beat(quest.id, true) } }
+                }
+            }
         }
     }
 
@@ -287,7 +335,7 @@ class QuestQueue(
         repeat(3) {
             api.reload()
             if (quest(id)?.let(reached) == true) return null
-            delay(RETRY_MS)
+            sleep(RETRY_MS)
         }
         if (api.state.value.problem != null) return OFFLINE
         return UNCONFIRMED_NOTICE
@@ -296,7 +344,7 @@ class QuestQueue(
     private fun failure(reply: PageMessage.Reply): String = reply.message.ifBlank { tr("Discord refused the request. Code %s.", reply.status) }
 
     companion object {
-        const val SIGN_IN_NOTICE = "Sign in to Discord again to go on."
+        const val SIGN_IN_NOTICE = "Sign in to Discord again to continue."
         private const val OFFLINE_NOTICE = "No answer from Discord. Check your connection."
         private const val OFFLINE = "offline"
         private const val SIGNED_OUT = "signed out"
@@ -306,15 +354,18 @@ class QuestQueue(
         private const val LIMITED = "limited"
         private const val UNSEEN = "unseen"
         private const val UNCONFIRMED_NOTICE = "Discord has not confirmed this quest yet. Refresh in a minute."
-        private const val ENROLL_NOTICE = "Discord limits how many quests you can join. The queue goes on when the wait is over."
+        private const val ENROLL_NOTICE = "You reached Discord\u2019s join limit. The queue continues when the wait is over."
         private const val JOIN_GAP_MS = 2000L
         private const val WATCH_STEP_SEC = 5
+        private const val MAX_VIDEO_SPEED = 4
         private const val MAX_WATCH_SEC = 7200.0
         private const val MAX_WATCH_ERRORS = 3
         private const val RETRY_MS = 2000L
         private const val BEAT_MS = 20_000L
+        private const val TERMINAL_CLOSE_MS = 5_000L
         private const val MAX_STALLED_BEATS = 9
         private const val REFUSED_NOTICE = "Discord refused this quest from your phone. Play it on a computer."
         private const val NOT_COUNTED_NOTICE = "Discord is not counting this quest from your phone."
+        private const val CAPTCHA_FINISH_NOTICE = "Discord asks for a captcha. Finish this quest on Discord\u2019s page."
     }
 }

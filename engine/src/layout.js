@@ -9,11 +9,14 @@
   const FIND_MS = 40000;
   const CLAIM_MS = 300000;
   const CHECK_EVERY = 30;
+  const HOLD_MS = 20000;
+  const DRIFT_PX = 12;
   const LOGO = __LOGO__;
   let path = '';
   let railTap = false;
   let finding = 0;
   let claiming = 0;
+  let holding = 0;
 
   const sheet = new CSSStyleSheet();
   sheet.replaceSync(__CSS__);
@@ -87,9 +90,9 @@
     else if (!railTap && target.closest('a[href^="/"]') && rail()?.parentElement.contains(target)) setMenu(false);
   }, true);
 
-  // Discord shows one quest in several sections, and the section of joined quests is the one with its claim button.
+  // Discord names a tile by its quest, and at times adds the section it stands in. Of several tiles, the one of the joined quests has the claim button.
   function questTile(id) {
-    const tiles = [...document.querySelectorAll(`article[id^="quest-tile-${id}-"]`)];
+    const tiles = [...document.querySelectorAll(`article[id="quest-tile-${id}"], article[id^="quest-tile-${id}-"]`)];
     return tiles.find((tile) => tile.id.endsWith('-in-progress')) || tiles[0] || null;
   }
 
@@ -102,6 +105,7 @@
     if (!/^\d+$/.test(id)) return;
     clearInterval(finding);
     clearInterval(claiming);
+    clearInterval(holding);
     document.querySelector(`[${MARK}]`)?.removeAttribute(MARK);
     const giveUpAt = Date.now() + FIND_MS;
     finding = setInterval(() => {
@@ -109,12 +113,36 @@
       const button = tile && mainButton(tile);
       if (button) {
         setMenu(false);
-        tile.scrollIntoView({ block: 'center', inline: 'center' });
+        center(tile, button);
       }
       if (!(button && canPress(button)) && Date.now() < giveUpAt) return;
       clearInterval(finding);
       if (button) markQuest(id, tile, button);
       else report(id, 'missing');
+    }, 250);
+  }
+
+  // A tile that is taller than the screen would hide its button, so then the button goes to the middle.
+  function center(tile, button) {
+    const target = tile.getBoundingClientRect().height < window.innerHeight * 0.6 ? tile : button;
+    target.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+  }
+
+  // Pictures above the quest load late and push it away. It is brought back until the user touches the page.
+  function holdInPlace(tile, button) {
+    clearInterval(holding);
+    const stop = () => {
+      clearInterval(holding);
+      for (const name of ['touchstart', 'wheel', 'keydown']) document.removeEventListener(name, stop, true);
+    };
+    for (const name of ['touchstart', 'wheel', 'keydown']) document.addEventListener(name, stop, true);
+    const giveUpAt = Date.now() + HOLD_MS;
+    let place = button.getBoundingClientRect().top;
+    holding = setInterval(() => {
+      if (Date.now() > giveUpAt || !button.isConnected) return stop();
+      if (Math.abs(button.getBoundingClientRect().top - place) <= DRIFT_PX) return;
+      center(tile, button);
+      place = button.getBoundingClientRect().top;
     }, 250);
   }
 
@@ -124,9 +152,15 @@
     return button.contains(document.elementFromPoint(left + width / 2, top + height / 2));
   }
 
+  // Discord covers the page with what was won. The way to the next reward puts that away. This is the only thing a script presses.
+  function closeDialog() {
+    document.querySelector('[role="dialog"][aria-modal="true"] [class*="closeButton_"] button')?.click();
+  }
+
   function markQuest(id, tile, button) {
     tile.setAttribute(MARK, '');
     report(id, 'marked');
+    holdInPlace(tile, button);
     const before = buttonState(id);
     button.addEventListener('click', () => {
       tile.removeAttribute(MARK);
@@ -161,6 +195,6 @@
     }, 500);
   }
 
-  window.__nonquestLayout = { toggle: () => setMenu(!root.hasAttribute(MENU)), showQuest, showQr };
+  window.__nonquestLayout = { toggle: () => setMenu(!root.hasAttribute(MENU)), showQuest, closeDialog, showQr };
   setInterval(() => { placeEntry(); followPath(); if (path === '/login') hideDeadPasskey(); }, 250);
 })();

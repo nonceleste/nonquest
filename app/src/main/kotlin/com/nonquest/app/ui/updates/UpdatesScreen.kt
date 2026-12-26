@@ -131,7 +131,7 @@ fun UpdatesScreen(updater: Updater) {
             containerColor = MaterialTheme.colorScheme.surfaceContainer,
             tonalElevation = 0.dp,
             title = { Text(tr("Install the update?")) },
-            text = { Text(tr("nonquest downloads %s and closes while Android installs it. A running quest pauses, and you can resume it afterwards.", release.tag)) },
+            text = { Text(tr("nonquest downloads %s, then closes to install it. Running quests pause and can be resumed.", release.tag)) },
             confirmButton = { ActionButton({ confirm = false; updater.download(activity) }, primary = true, icon = Icons.Rounded.Download) { Text(tr("Download")) } },
             dismissButton = { TextButton({ confirm = false }) { Text(tr("Cancel"), color = MaterialTheme.colorScheme.onSurfaceVariant) } }
         )
@@ -164,7 +164,7 @@ private fun NoUpdate(state: UpdateState, onCheck: () -> Unit) = Box(Modifier.fil
             modifier = Modifier.size(48.dp)
         )
         Text(
-            state.problem ?: state.notice ?: if (state.upToDate) tr("You have the newest version") else tr("No recent updates"),
+            state.problem ?: state.notice ?: if (state.upToDate) tr("You are up to date") else tr("No recent updates"),
             style = MaterialTheme.typography.titleMedium,
             color = scheme.onSurfaceVariant,
             textAlign = TextAlign.Center

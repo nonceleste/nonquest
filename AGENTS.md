@@ -22,9 +22,9 @@ Android app for Discord quests, in Kotlin and Jetpack Compose. Read [docs/ARCHIT
 
 ## Limits
 
-- Quests run in real time, one at a time. Never skip through a video or send progress faster than real time.
 - Page scripts never press Discord's claim button. The user presses it and solves any captcha.
-- Show only numbers and quests that Discord sent for that account.
+- Show only numbers and quests that Discord sent for that account. The global quests page is a separate public list, off by default, and marks what the account does not have as view only.
+- An activity quest runs only through `ActivityDesk`, after the user agrees to a dialog that names the permission, the method, and the risk. A permission that may be left behind is remembered and shown until the user says it is gone.
 - The Discord token never leaves the page. A token the user pastes goes straight into it and is never stored, logged, or saved in state.
 - Never commit keystores, tokens, or `local.properties`.
 - Keep the terms of `NOTICE.md` visible in the app's credits screen.

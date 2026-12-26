@@ -1,0 +1,634 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>nonquest</title>
+  <meta name="description" content="Copy the browser Console command to sign in to nonquest." />
+  <link rel="icon" type="image/png" href="./images/nonquest-icon-256.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Nunito+Sans:wght@400;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --page-bg: #000000;
+      --page-text: #f3f3f8;
+      --page-muted: #a6a9b8;
+      --page-line: #26262c;
+      --wordmark-cat: #6f76ff;
+      --brand: #5b63ff;
+      --ink: #12131a;
+      --on-brand: #ffffff;
+      --on-brand-soft: rgba(255, 255, 255, 0.86);
+      --on-brand-dim: rgba(255, 255, 255, 0.62);
+      --pill-bg: rgba(18, 19, 26, 0.26);
+      --surface-code: #1c1c21;
+      --surface-code-deep: #131317;
+      --surface-chip: #34343c;
+      --surface-chip-hover: #42424d;
+      --code-outline: #26262c;
+      --code-text: #f3f3f8;
+      --code-muted: #a6a9b8;
+      --done: #15803d;
+    }
+
+    @media (prefers-color-scheme: light) {
+      :root {
+        --page-bg: #ffffff;
+        --page-text: #12131a;
+        --page-muted: #5d6072;
+        --page-line: #e4e4eb;
+        --wordmark-cat: #5b63ff;
+      }
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: var(--page-bg);
+      color: var(--page-text);
+      font-family: "Nunito Sans", system-ui, -apple-system, Segoe UI, sans-serif;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 36px 16px 28px;
+    }
+
+    .sheet {
+      width: 100%;
+      max-width: 640px;
+      background: var(--brand);
+      color: var(--on-brand);
+      border-radius: 28px;
+      padding: 30px 30px 28px;
+    }
+
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      margin-bottom: 28px;
+    }
+
+    .wordmark-link {
+      display: inline-flex;
+      align-items: center;
+      text-decoration: none;
+      border-radius: 10px;
+    }
+
+    .wordmark {
+      width: 148px;
+      height: auto;
+      display: block;
+    }
+
+    .lang-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      height: 40px;
+      padding: 4px;
+      border-radius: 999px;
+      background: var(--pill-bg);
+      flex-shrink: 0;
+    }
+
+    .lang-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 32px;
+      padding: 0 11px 0 8px;
+      border: 0;
+      border-radius: 999px;
+      background: transparent;
+      color: var(--on-brand-soft);
+      font: inherit;
+      font-size: 12.5px;
+      font-weight: 800;
+      cursor: pointer;
+    }
+
+    .lang-btn:hover { color: var(--on-brand); }
+
+    .lang-btn[aria-pressed="true"] {
+      background: var(--on-brand);
+      color: var(--ink);
+    }
+
+    .flag {
+      width: 16px;
+      height: 16px;
+      border-radius: 999px;
+      overflow: hidden;
+      display: block;
+      flex-shrink: 0;
+    }
+
+    h1 {
+      margin: 0 0 8px;
+      font-size: 32px;
+      font-weight: 800;
+      letter-spacing: -0.025em;
+      line-height: 1.1;
+    }
+
+    .lead {
+      margin: 0 0 26px;
+      font-size: 15px;
+      color: var(--on-brand-soft);
+      max-width: 520px;
+    }
+
+    .flow {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: grid;
+      gap: 18px;
+    }
+
+    .step {
+      display: grid;
+      grid-template-columns: 32px 1fr;
+      gap: 12px;
+      align-items: start;
+    }
+
+    .num {
+      font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 17px;
+      font-weight: 600;
+      line-height: 1.4;
+      color: var(--on-brand-dim);
+      user-select: none;
+    }
+
+    .step-text {
+      margin: 0;
+      font-size: 15.5px;
+      line-height: 1.5;
+      color: var(--on-brand);
+    }
+
+    .step-text strong { font-weight: 800; }
+
+    kbd,
+    code.k {
+      font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 12.5px;
+      font-weight: 600;
+      background: var(--pill-bg);
+      color: var(--on-brand);
+      padding: 2px 7px;
+      border-radius: 8px;
+      white-space: nowrap;
+    }
+
+    .code-card {
+      grid-column: 2;
+      margin-top: 2px;
+      background: var(--surface-code);
+      border-radius: 18px;
+      overflow: hidden;
+    }
+
+    .code-actions {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 12px 14px;
+    }
+
+    .copy-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      height: 42px;
+      padding: 0 20px;
+      border: 0;
+      border-radius: 999px;
+      background: var(--on-brand);
+      color: var(--ink);
+      font: inherit;
+      font-size: 14px;
+      font-weight: 800;
+      cursor: pointer;
+    }
+
+    .copy-btn:hover { background: #eceeff; }
+
+    .copy-btn[data-state="copied"] {
+      background: var(--done);
+      color: var(--on-brand);
+    }
+
+    .toggle-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 38px;
+      padding: 0 12px 0 15px;
+      border: 0;
+      border-radius: 999px;
+      background: var(--surface-chip);
+      color: var(--code-text);
+      font: inherit;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .toggle-btn:hover { background: var(--surface-chip-hover); }
+
+    .chev { transition: transform 160ms ease; }
+    .toggle-btn[aria-expanded="true"] .chev { transform: rotate(180deg); }
+
+    .copy-status {
+      margin: 0;
+      padding: 0 16px 12px;
+      font-size: 13px;
+      font-weight: 700;
+      color: #86efac;
+    }
+
+    .copy-status[data-error="true"] { color: #fde047; }
+    .copy-status:empty { display: none; }
+
+    .code-drawer {
+      border-top: 1px solid var(--code-outline);
+      background: var(--surface-code-deep);
+    }
+
+    .code-drawer[hidden] { display: none; }
+
+    pre {
+      margin: 0;
+      padding: 14px 16px;
+      overflow-x: auto;
+      white-space: pre-wrap;
+      word-break: break-all;
+      font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 12px;
+      line-height: 1.58;
+      color: var(--code-muted);
+      user-select: all;
+    }
+
+    .callout {
+      margin-top: 24px;
+      padding: 12px 14px;
+      border-left: 3px solid rgba(255, 255, 255, 0.72);
+      background: var(--pill-bg);
+      border-radius: 0 12px 12px 0;
+      font-size: 13.5px;
+      color: var(--on-brand-soft);
+    }
+
+    .callout p { margin: 0; }
+    .callout strong { color: var(--on-brand); font-weight: 800; }
+
+    .site-footer {
+      width: 100%;
+      max-width: 640px;
+      margin-top: 34px;
+      padding-top: 28px;
+      border-top: 1px solid var(--page-line);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      gap: 16px;
+    }
+
+    .footer-wordmark {
+      width: 126px;
+      height: auto;
+      display: block;
+    }
+
+    .footer-wordmark .wm-stroke { stroke: var(--page-text); }
+    .footer-wordmark .wm-cat { fill: var(--wordmark-cat); }
+
+    .footer-nav {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-wrap: wrap;
+      gap: 10px 24px;
+      font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 12px;
+      color: var(--page-muted);
+    }
+
+    .footer-nav a {
+      color: var(--page-muted);
+      text-decoration: none;
+    }
+
+    .footer-nav a:hover {
+      color: var(--page-text);
+    }
+
+    button:focus-visible,
+    a:focus-visible {
+      outline: 2px solid var(--brand);
+      outline-offset: 3px;
+    }
+
+    .sheet button:focus-visible,
+    .sheet a:focus-visible {
+      outline-color: #ffffff;
+    }
+
+    @media (max-width: 520px) {
+      body { padding: 14px 12px 24px; justify-content: flex-start; }
+      .sheet { padding: 22px 18px 22px; border-radius: 24px; }
+      .wordmark { width: 128px; }
+      h1 { font-size: 27px; }
+      .step { grid-template-columns: 26px 1fr; gap: 10px; }
+      .code-card { grid-column: 1 / -1; }
+      .num { font-size: 15px; }
+      .step-text { font-size: 14.5px; }
+      .copy-btn { padding: 0 16px; font-size: 13.5px; }
+      .toggle-btn { padding: 0 10px 0 13px; font-size: 12.5px; }
+      .site-footer { margin-top: 26px; padding-top: 22px; }
+      .footer-nav { gap: 8px 18px; }
+    }
+  </style>
+</head>
+<body>
+  <main class="sheet">
+    <header class="topbar">
+      <a class="wordmark-link" href="https://github.com/nonceleste/nonquest" target="_blank" rel="noopener noreferrer" aria-label="nonquest">
+        <svg class="wordmark" viewBox="0 0 2836 680" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="nonquest">
+          <g fill="none" stroke="#ffffff" stroke-width="84" stroke-linecap="round" stroke-linejoin="round">
+            <path transform="translate(72 546)" d="M 0 0 V -155 A 95 95 0 0 1 190 -155 V 0" />
+            <path transform="translate(382 546)" d="M 0 -125 A 125 125 0 1 1 250 -125 A 125 125 0 1 1 0 -125 Z" />
+            <path transform="translate(752 546)" d="M 0 0 V -155 A 95 95 0 0 1 190 -155 V 0" />
+            <path transform="translate(1628 546)" d="M 0 -250 V -95 A 95 95 0 0 0 190 -95 V -250" />
+            <path transform="translate(1938 546)" d="M 4 -125 H 250 A 125 125 0 1 0 213 -37" />
+            <path transform="translate(2308 546)" d="M 185 -205 C 170 -235 140 -250 97 -250 C 45 -250 8 -225 8 -187 C 8 -140 55 -133 97 -125 C 145 -116 190 -105 190 -62 C 190 -22 150 0 97 0 C 48 0 15 -18 0 -50" />
+            <path transform="translate(2618 546)" d="M 60 -350 V -75 C 60 -22 88 0 132 0 H 146 M 0 -250 H 146" />
+          </g>
+          <g transform="translate(864 -74) scale(0.8)">
+            <path fill="#12131a" d="M 200 520 C 196 400 212 250 258 180 C 278 150 314 154 336 182 L 392 250 C 470 230 554 230 632 250 L 688 182 C 710 154 746 150 766 180 C 812 250 828 400 824 520 C 822 598 802 660 766 710 L 850 806 C 872 832 856 868 822 868 L 712 868 C 690 868 672 860 658 844 L 628 810 C 592 822 553 828 512 828 C 320 828 204 700 200 520 Z" />
+            <path fill="#ffffff" d="M 512 330 C 646 330 720 410 720 522 C 720 566 708 604 686 634 L 634 576 L 560 642 L 614 704 C 584 714 550 718 512 718 C 378 718 304 634 304 522 C 304 410 378 330 512 330 Z" />
+            <ellipse cx="434" cy="506" rx="46" ry="74" fill="#12131a" />
+            <ellipse cx="584" cy="488" rx="46" ry="74" fill="#12131a" />
+          </g>
+        </svg>
+      </a>
+      <div class="lang-pill" role="group" aria-label="Language">
+        <button type="button" id="lang-en" class="lang-btn" aria-pressed="true">
+          <svg class="flag" viewBox="0 0 24 24" aria-hidden="true">
+            <rect width="24" height="24" fill="#012169" />
+            <path d="M0,0L24,24M24,0L0,24" stroke="#ffffff" stroke-width="5" />
+            <path d="M0,0L24,24M24,0L0,24" stroke="#c8102e" stroke-width="2" />
+            <path d="M12,0V24M0,12H24" stroke="#ffffff" stroke-width="8" />
+            <path d="M12,0V24M0,12H24" stroke="#c8102e" stroke-width="4.6" />
+          </svg>
+          <span>EN</span>
+        </button>
+        <button type="button" id="lang-id" class="lang-btn" aria-pressed="false">
+          <svg class="flag" viewBox="0 0 24 24" aria-hidden="true">
+            <rect width="24" height="12" fill="#ce1126" />
+            <rect y="12" width="24" height="12" fill="#ffffff" />
+          </svg>
+          <span>ID</span>
+        </button>
+      </div>
+    </header>
+
+    <h1 data-i18n="title">Copy token via F12.</h1>
+    <p class="lead" data-i18n="lead">Run this command in your desktop browser Console on discord.com to copy your session token.</p>
+
+    <ol class="flow">
+      <li class="step">
+        <span class="num">01</span>
+        <p class="step-text" data-i18n="step1">Sign in at <strong>discord.com</strong> using Chrome, Edge, or Firefox on a computer.</p>
+      </li>
+      <li class="step">
+        <span class="num">02</span>
+        <p class="step-text" data-i18n="step2">Press <kbd>F12</kbd> and open <strong>Console</strong>. If prompted, type <code class="k">allow pasting</code> and press <kbd>Enter</kbd>.</p>
+      </li>
+      <li class="step">
+        <span class="num">03</span>
+        <p class="step-text" data-i18n="step3">Copy the command below, paste it into <strong>Console</strong>, and press <kbd>Enter</kbd>.</p>
+        <div class="code-card" aria-label="Console command">
+          <div class="code-actions">
+            <button type="button" id="copy-btn" class="copy-btn">
+              <svg id="copy-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"></svg>
+              <span id="copy-label">Copy</span>
+            </button>
+            <button type="button" id="toggle-btn" class="toggle-btn" aria-expanded="false" aria-controls="code-drawer">
+              <span id="toggle-label">Show code</span>
+              <svg class="chev" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9" /></svg>
+            </button>
+          </div>
+          <p id="copy-status" class="copy-status" role="status" aria-live="polite"></p>
+          <div id="code-drawer" class="code-drawer" hidden>
+            <pre><code id="snippet"></code></pre>
+          </div>
+        </div>
+      </li>
+      <li class="step">
+        <span class="num">04</span>
+        <p class="step-text" data-i18n="step4">When <strong>Token copied!</strong> appears, open <strong>nonquest</strong> on your phone and paste it.</p>
+      </li>
+    </ol>
+
+    <aside class="callout">
+      <p data-i18n="fallback"><strong>Alternative:</strong> open <strong>Network</strong> in F12, select an <code class="k">api</code> request, and copy the <code class="k">authorization</code> header.</p>
+    </aside>
+  </main>
+
+  <footer class="site-footer">
+    <a class="wordmark-link" href="https://github.com/nonceleste/nonquest" target="_blank" rel="noopener noreferrer" aria-label="nonquest">
+      <svg class="footer-wordmark" viewBox="0 0 2836 680" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="nonquest">
+        <g class="wm-stroke" fill="none" stroke-width="84" stroke-linecap="round" stroke-linejoin="round">
+          <path transform="translate(72 546)" d="M 0 0 V -155 A 95 95 0 0 1 190 -155 V 0" />
+          <path transform="translate(382 546)" d="M 0 -125 A 125 125 0 1 1 250 -125 A 125 125 0 1 1 0 -125 Z" />
+          <path transform="translate(752 546)" d="M 0 0 V -155 A 95 95 0 0 1 190 -155 V 0" />
+          <path transform="translate(1628 546)" d="M 0 -250 V -95 A 95 95 0 0 0 190 -95 V -250" />
+          <path transform="translate(1938 546)" d="M 4 -125 H 250 A 125 125 0 1 0 213 -37" />
+          <path transform="translate(2308 546)" d="M 185 -205 C 170 -235 140 -250 97 -250 C 45 -250 8 -225 8 -187 C 8 -140 55 -133 97 -125 C 145 -116 190 -105 190 -62 C 190 -22 150 0 97 0 C 48 0 15 -18 0 -50" />
+          <path transform="translate(2618 546)" d="M 60 -350 V -75 C 60 -22 88 0 132 0 H 146 M 0 -250 H 146" />
+        </g>
+        <g transform="translate(864 -74) scale(0.8)">
+          <path class="wm-cat" d="M 200 520 C 196 400 212 250 258 180 C 278 150 314 154 336 182 L 392 250 C 470 230 554 230 632 250 L 688 182 C 710 154 746 150 766 180 C 812 250 828 400 824 520 C 822 598 802 660 766 710 L 850 806 C 872 832 856 868 822 868 L 712 868 C 690 868 672 860 658 844 L 628 810 C 592 822 553 828 512 828 C 320 828 204 700 200 520 Z" />
+          <path fill="#ffffff" d="M 512 330 C 646 330 720 410 720 522 C 720 566 708 604 686 634 L 634 576 L 560 642 L 614 704 C 584 714 550 718 512 718 C 378 718 304 634 304 522 C 304 410 378 330 512 330 Z" />
+          <ellipse cx="434" cy="506" rx="46" ry="74" fill="#12131a" />
+          <ellipse cx="584" cy="488" rx="46" ry="74" fill="#12131a" />
+        </g>
+      </svg>
+    </a>
+    <nav class="footer-nav" aria-label="Project links">
+      <span>© 2026 nonquest</span>
+      <a href="https://github.com/nonceleste/nonquest" target="_blank" rel="noopener noreferrer">GitHub</a>
+      <a href="https://github.com/nonceleste/nonquest/releases/latest" target="_blank" rel="noopener noreferrer">Releases</a>
+      <a href="https://github.com/nonceleste/nonquest/blob/main/SECURITY.md" target="_blank" rel="noopener noreferrer">Security</a>
+      <a href="https://discord.gg/aBjZRuzmFA" target="_blank" rel="noopener noreferrer">Discord</a>
+    </nav>
+  </footer>
+
+  <script>
+    const COPY_ICON = '<rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />';
+    const CHECK_ICON = '<polyline points="20 6 9 17 4 12" />';
+
+    const COPY_TEXT = {
+      en: {
+        title: "Copy token via F12.",
+        lead: "Run this command in your desktop browser Console on discord.com to copy your session token.",
+        step1: "Sign in at <strong>discord.com</strong> using Chrome, Edge, or Firefox on a computer.",
+        step2: 'Press <kbd>F12</kbd> and open <strong>Console</strong>. If prompted, type <code class="k">allow pasting</code> and press <kbd>Enter</kbd>.',
+        step3: "Copy the command below, paste it into <strong>Console</strong>, and press <kbd>Enter</kbd>.",
+        step4: "When <strong>Token copied!</strong> appears, open <strong>nonquest</strong> on your phone and paste it.",
+        copy: "Copy",
+        copied: "Copied",
+        showCode: "Show code",
+        hideCode: "Hide code",
+        copiedMsg: "Command copied to clipboard.",
+        failedMsg: "Automatic copy failed. Open Show code and copy with Ctrl+C.",
+        fallback: '<strong>Alternative:</strong> open <strong>Network</strong> in F12, select an <code class="k">api</code> request, and copy the <code class="k">authorization</code> header.',
+        missing: "nonquest: No token found. Sign in on discord.com first.",
+        failed: "nonquest: Not copied. Run this in the Console of Chrome, Edge, or Firefox.",
+        done: "%c nonquest %c Token copied! "
+      },
+      id: {
+        title: "Salin token lewat F12.",
+        lead: "Jalankan perintah ini di Console browser komputer pada discord.com untuk menyalin token sesimu.",
+        step1: "Login di <strong>discord.com</strong> melalui Chrome, Edge, atau Firefox di komputer.",
+        step2: 'Tekan <kbd>F12</kbd> lalu buka tab <strong>Console</strong>. Jika diminta izin menempel, ketik <code class="k">allow pasting</code> lalu tekan <kbd>Enter</kbd>.',
+        step3: "Salin perintah di bawah, tempel di <strong>Console</strong>, lalu tekan <kbd>Enter</kbd>.",
+        step4: "Saat muncul <strong>Token tersalin!</strong>, buka <strong>nonquest</strong> di HP lalu tempel tokennya.",
+        copy: "Salin",
+        copied: "Tersalin",
+        showCode: "Lihat kode",
+        hideCode: "Tutup kode",
+        copiedMsg: "Perintah berhasil disalin ke clipboard.",
+        failedMsg: "Gagal menyalin otomatis. Buka Lihat kode lalu salin dengan Ctrl+C.",
+        fallback: '<strong>Alternatif:</strong> buka tab <strong>Network</strong> di F12, pilih satu request <code class="k">api</code>, lalu salin nilai header <code class="k">authorization</code>.',
+        missing: "nonquest: Token tidak ditemukan. Login di discord.com dulu.",
+        failed: "nonquest: Gagal menyalin. Jalankan di Console Chrome, Edge, atau Firefox.",
+        done: "%c nonquest %c Token tersalin! "
+      }
+    };
+
+    function buildSnippet(lang) {
+      const t = COPY_TEXT[lang];
+      const missing = JSON.stringify(t.missing);
+      const failed = JSON.stringify(t.failed);
+      const done = JSON.stringify(t.done);
+      return "(()=>{let t;window.webpackChunkdiscord_app?.push([[Symbol()],{},r=>{for(const m of Object.values(r?.c?r.c:{})){if(t)return;try{const e=m?.exports;for(const a of [e,e?.default,e?.A,e?.Ay,e?.Z,e?.ZP,e?.Bo,e?.tn]){if(typeof a?._dispatchToken==='string'&&typeof a?.getId==='function'&&typeof a?.getToken==='function'){const v=a.getToken();if(typeof v==='string'&&/^[\\w-]{18,40}\\.[\\w-]{4,12}\\.[\\w-]{20,100}$/.test(v)){t=v;break}}}}catch{}}}]);if(!t){console.log(" + missing + ");return}const ok=()=>console.log(" + done + ",'background:#5b63ff;color:#fff;font-weight:700;padding:4px 8px;border-radius:6px 0 0 6px;font-size:12px','background:#1e2030;color:#fff;font-weight:600;padding:4px 10px;border-radius:0 6px 6px 0;font-size:12px');if(typeof copy==='function'){copy(t);ok()}else navigator.clipboard.writeText(t).then(ok,()=>console.log(" + failed + "))})()";
+    }
+
+    const snippetEl = document.getElementById("snippet");
+    const copyBtn = document.getElementById("copy-btn");
+    const copyIcon = document.getElementById("copy-icon");
+    const copyLabel = document.getElementById("copy-label");
+    const toggleBtn = document.getElementById("toggle-btn");
+    const toggleLabel = document.getElementById("toggle-label");
+    const drawer = document.getElementById("code-drawer");
+    const statusEl = document.getElementById("copy-status");
+    const langEnBtn = document.getElementById("lang-en");
+    const langIdBtn = document.getElementById("lang-id");
+
+    let lang = "en";
+    let codeOpen = false;
+    let resetTimer = null;
+
+    function syncDrawer() {
+      const t = COPY_TEXT[lang];
+      drawer.hidden = !codeOpen;
+      toggleBtn.setAttribute("aria-expanded", String(codeOpen));
+      toggleLabel.textContent = codeOpen ? t.hideCode : t.showCode;
+    }
+
+    function applyLang(next) {
+      lang = next;
+      document.documentElement.lang = lang;
+      langEnBtn.setAttribute("aria-pressed", String(lang === "en"));
+      langIdBtn.setAttribute("aria-pressed", String(lang === "id"));
+      const t = COPY_TEXT[lang];
+      document.querySelectorAll("[data-i18n]").forEach((el) => {
+        const key = el.getAttribute("data-i18n");
+        if (key && key in t) el.innerHTML = t[key];
+      });
+      copyBtn.removeAttribute("data-state");
+      copyIcon.innerHTML = COPY_ICON;
+      copyLabel.textContent = t.copy;
+      snippetEl.textContent = buildSnippet(lang);
+      statusEl.textContent = "";
+      statusEl.removeAttribute("data-error");
+      syncDrawer();
+    }
+
+    function fallbackCopy(text) {
+      const area = document.createElement("textarea");
+      area.value = text;
+      area.setAttribute("readonly", "");
+      area.style.position = "fixed";
+      area.style.opacity = "0";
+      document.body.appendChild(area);
+      area.select();
+      let ok = false;
+      try { ok = document.execCommand("copy"); } catch { ok = false; }
+      document.body.removeChild(area);
+      return ok;
+    }
+
+    async function doCopy() {
+      const text = snippetEl.textContent;
+      const t = COPY_TEXT[lang];
+      let ok = false;
+      if (navigator.clipboard && window.isSecureContext) {
+        try {
+          await navigator.clipboard.writeText(text);
+          ok = true;
+        } catch {
+          ok = fallbackCopy(text);
+        }
+      } else {
+        ok = fallbackCopy(text);
+      }
+      clearTimeout(resetTimer);
+      if (ok) {
+        copyBtn.setAttribute("data-state", "copied");
+        copyIcon.innerHTML = CHECK_ICON;
+        copyLabel.textContent = t.copied;
+        statusEl.textContent = t.copiedMsg;
+        statusEl.removeAttribute("data-error");
+        resetTimer = setTimeout(() => {
+          copyBtn.removeAttribute("data-state");
+          copyIcon.innerHTML = COPY_ICON;
+          copyLabel.textContent = COPY_TEXT[lang].copy;
+        }, 2200);
+      } else {
+        statusEl.textContent = t.failedMsg;
+        statusEl.setAttribute("data-error", "true");
+        codeOpen = true;
+        syncDrawer();
+      }
+    }
+
+    copyBtn.addEventListener("click", doCopy);
+    toggleBtn.addEventListener("click", () => {
+      codeOpen = !codeOpen;
+      syncDrawer();
+    });
+    langEnBtn.addEventListener("click", () => applyLang("en"));
+    langIdBtn.addEventListener("click", () => applyLang("id"));
+
+    applyLang("en");
+  </script>
+</body>
+</html>

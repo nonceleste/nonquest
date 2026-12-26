@@ -210,7 +210,7 @@ private fun ConsentSheet(onAccept: () -> Unit, modifier: Modifier = Modifier) {
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Text(
-            tr("A few quick choices first. You sign in to Discord later, when you are ready."),
+            tr("Set up a few things first. You can sign in to Discord later."),
             color = Muted,
             style = nunitoStyle(14, 600, 19)
         )

@@ -45,7 +45,7 @@ import com.nonquest.app.ui.common.ActionButton
 import com.nonquest.app.ui.common.WideButton
 import kotlin.math.roundToInt
 
-/** Questku's custom selection, minus its bug: joined and not joined are one choice here, never both. */
+/** Bulk quest picker where joined and not-joined are mutually exclusive choices. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun CustomPickSheet(view: QuestView, onDismiss: () -> Unit) {
@@ -88,7 +88,7 @@ fun CustomPickSheet(view: QuestView, onDismiss: () -> Unit) {
                     }
                 }
                 val kinds = TaskKind.entries.mapNotNull { kind ->
-                    open.count { !it.canRun && it.taskKind == kind }.takeIf { it > 0 }?.let { "${tr(kind.label)} $it" }
+                    open.count { !it.canRun && !it.runsActivity && it.taskKind == kind }.takeIf { it > 0 }?.let { "${tr(kind.label)} $it" }
                 }.joinToString(", ")
                 if (kinds.isNotEmpty()) {
                     Text(
@@ -116,7 +116,7 @@ fun CustomPickSheet(view: QuestView, onDismiss: () -> Unit) {
             val orbs = chosen.sumOf { it.orbsFor(view.state.nitro) }
             Text(
                 if (chosen.isEmpty()) tr("No quest fits these choices")
-                else listOfNotNull(if (orbs > 0) tr("%s Orbs", formatCount(orbs)) else null, tr("about %s", durationLabel(chosen.sumOf { it.secondsLeft }))).joinToString(", "),
+                else listOfNotNull(if (orbs > 0) tr("%s Orbs", formatCount(orbs)) else null, tr("about %s", durationLabel(chosen.sumOf { it.timeLeft(view.speed) }))).joinToString(", "),
                 style = MaterialTheme.typography.bodyLarge,
                 modifier = Modifier.padding(top = 18.dp, bottom = 12.dp)
             )

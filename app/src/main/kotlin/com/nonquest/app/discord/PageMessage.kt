@@ -55,6 +55,21 @@ sealed interface PageMessage {
     @SerialName("status")
     data class Status(val state: String, val imageRefused: Boolean = false) : PageMessage
 
+    /** Step reply for ACHIEVEMENT_IN_ACTIVITY OAuth authorize/revoke. Never carries the Discord token. */
+    @Serializable
+    @SerialName("oauth")
+    data class OAuth(
+        val request: Int,
+        val ok: Boolean = false,
+        val status: Int = 0,
+        val ids: List<String> = emptyList(),
+        val code: String = "",
+        val ticket: String = "",
+        val revoked: Int = 0,
+        val remaining: Int = 0,
+        val message: String = ""
+    ) : PageMessage
+
     companion object {
         private const val MAX_CHARS = 1_000_000
         private val json = Json { ignoreUnknownKeys = true }

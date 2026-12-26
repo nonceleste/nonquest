@@ -68,6 +68,18 @@ function bestProgress(tasks, task, done) {
   return Math.round(Math.max(0, ...shares) * target * 100) / 100;
 }
 
+function taskApplication(config, task) {
+  const sources = [config?.task_config_v2?.tasks, config?.task_config?.tasks];
+  for (const map of sources) {
+    if (map?.[task]?.applications?.[0]?.id) return String(map[task].applications[0].id);
+  }
+  for (const map of sources) {
+    const found = Object.values(map || {}).find((entry) => entry?.applications?.[0]?.id)?.applications[0].id;
+    if (found) return String(found);
+  }
+  return String(config?.application?.id || '');
+}
+
 function videoId(config) {
   const url = questTasks(config)[mainTask(config)]?.assets?.video?.url || config?.assets?.video?.url;
   return typeof url === 'string' ? url.match(/\/(\d+)_/)?.[1] : undefined;
@@ -91,6 +103,7 @@ function normalizeQuest(raw) {
     logo: imageUrl(id, config.assets, LOGO_KEYS, 'quality=lossless&width=480'),
     publisher: text(config.messages?.game_publisher, 60),
     task,
+    appId: taskApplication(config, task),
     target: positive(tasks[task]?.target),
     progress: bestProgress(tasks, task, status.progress),
     startsAt: Date.parse(config.starts_at) || 0,

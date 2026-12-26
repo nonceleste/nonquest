@@ -9,6 +9,8 @@ import com.nonquest.app.queue.QuestApi
 import com.nonquest.app.queue.QuestQueue
 import com.nonquest.app.queue.QueuePhase
 import com.nonquest.app.queue.QueueState
+import com.nonquest.app.i18n.AppLanguage
+import com.nonquest.app.queue.countdownHeadline
 import com.nonquest.app.quests.Quest
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -68,7 +70,7 @@ class QuestQueueTest {
 
     private fun play(id: String) = Quest(id, id, task = "PLAY_ON_DESKTOP", target = 40.0, enrolled = true)
 
-    private fun TestScope.queue(api: FakeDiscord) = QuestQueue(api, this, { currentTime }, {}).also { queue ->
+    private fun TestScope.queue(api: FakeDiscord, videoSpeed: () -> Int = { 1 }) = QuestQueue(api, this, { currentTime }, {}, videoSpeed).also { queue ->
         queue.enrollLimit = { until -> api.state.update { it.copy(enrollBlockedUntil = until) } }
     }
 
@@ -102,7 +104,7 @@ class QuestQueueTest {
         assertEquals(ItemStatus.DONE, items["joined"])
         assertEquals(ItemStatus.WAITING, items["new"])
         assertEquals(QueuePhase.PAUSED, queue.state.value.phase)
-        assertTrue(queue.state.value.notice!!.contains("limits"))
+        assertTrue(queue.state.value.notice!!.contains("join limit"))
         assertEquals(api.state.value.enrollBlockedUntil, queue.state.value.resumeAt)
         assertTrue(queue.state.value.resumeAt > 0)
         queue.resume()
@@ -326,8 +328,66 @@ class QuestQueueTest {
         val queue = queue(api)
         queue.start(listOf("p"))
         advanceUntilIdle()
-        assertEquals(9, api.calls.size)
+        assertEquals(10, api.calls.size)
+        assertTrue(api.calls.last().startsWith("beat p true"))
         assertEquals(ItemStatus.FAILED, queue.state.value.items.single().status)
+    }
+
+    @Test
+    fun watchAndBeatFailFastOnCaptchaAndWatchFailsOn403() = runTest {
+        val watchCaptcha = FakeDiscord(this, listOf(watch("w")))
+        watchCaptcha.watchReply = { Reply(0, 400, captcha = true) }
+        val q1 = queue(watchCaptcha)
+        q1.start(listOf("w"))
+        advanceUntilIdle()
+        assertEquals(1, watchCaptcha.calls.count { it.startsWith("watch") })
+        assertTrue(q1.state.value.items.single().reason!!.contains("captcha"))
+
+        val watch403 = FakeDiscord(this, listOf(watch("w")))
+        watch403.watchReply = { Reply(0, 403, message = "Forbidden") }
+        val q2 = queue(watch403)
+        q2.start(listOf("w"))
+        advanceUntilIdle()
+        assertEquals(1, watch403.calls.count { it.startsWith("watch") })
+        assertEquals("Forbidden", q2.state.value.items.single().reason)
+
+        val beatCaptcha = FakeDiscord(this, listOf(play("p")))
+        beatCaptcha.beatReply = { Reply(0, 400, captcha = true) }
+        val q3 = queue(beatCaptcha)
+        q3.start(listOf("p"))
+        advanceUntilIdle()
+        assertEquals(1, beatCaptcha.calls.count { it.startsWith("beat") })
+        assertTrue(q3.state.value.items.single().reason!!.contains("captcha"))
+    }
+
+    @Test
+    fun aRateLimitedHeartbeatDoesNotAddAnExtraBeatDelay() = runTest {
+        val api = FakeDiscord(this, listOf(play("p")))
+        var first = true
+        api.beatReply = {
+            if (first) {
+                first = false
+                Reply(0, 429, retryAfter = 10)
+            } else {
+                Reply(0, 200, completed = true)
+            }
+        }
+        val queue = queue(api)
+        queue.start(listOf("p"))
+        advanceUntilIdle()
+        assertEquals(listOf("beat p false @0", "beat p false @10"), api.calls)
+        assertEquals(ItemStatus.DONE, queue.state.value.items.single().status)
+    }
+
+    @Test
+    fun pausingAnActiveHeartbeatClosesTheSessionWithTerminalTrue() = runTest {
+        val api = FakeDiscord(this, listOf(play("p").copy(target = 900.0)))
+        val queue = queue(api)
+        queue.start(listOf("p"))
+        advanceTimeBy(5_000)
+        queue.pause()
+        advanceUntilIdle()
+        assertEquals(listOf("beat p false @0", "beat p true @5"), api.calls)
     }
 
     @Test
@@ -488,5 +548,165 @@ class QuestQueueTest {
         val saved = QueueState(listOf(QueueItem("a", ItemStatus.JOINING)), QueuePhase.RUNNING)
         assertEquals(ItemStatus.WAITING, saved.restored().items.single().status)
         assertEquals(QueuePhase.PAUSED, saved.restored().phase)
+    }
+
+    @Test
+    fun notificationCountdownNeverGoesNegative() {
+        assertEquals("Almost done", countdownHeadline(-10.0))
+        assertEquals("Almost done", countdownHeadline(0.0))
+        assertEquals("Almost done", countdownHeadline(Double.NaN))
+        assertEquals("Almost done", countdownHeadline(Double.POSITIVE_INFINITY))
+        assertEquals("1 sec left", countdownHeadline(0.1))
+        assertEquals("45 sec left", countdownHeadline(45.0))
+        assertEquals("15 min left", countdownHeadline(900.0))
+        assertEquals("1 h 30 min left", countdownHeadline(5400.0))
+        val previous = AppLanguage.current
+        try {
+            AppLanguage.current = AppLanguage.INDONESIAN
+            assertEquals("Hampir selesai", countdownHeadline(0.0))
+            assertEquals("Sisa 1 dtk", countdownHeadline(0.1))
+            assertEquals("Sisa 15 mnt", countdownHeadline(900.0))
+        } finally {
+            AppLanguage.current = previous
+        }
+    }
+
+    @Test
+    fun runnableCountIgnoresStaleCompletedAndMissingQueueItems() {
+        val state = QueueState(
+            items = listOf(
+                QueueItem("run", ItemStatus.RUNNING),
+                QueueItem("wait_ok"),
+                QueueItem("done_stale"),
+                QueueItem("missing"),
+                QueueItem("unjoined")
+            ),
+            phase = QueuePhase.RUNNING
+        )
+        val quests = listOf(
+            watch("run"),
+            watch("wait_ok"),
+            watch("done_stale").copy(completed = true),
+            watch("unjoined", enrolled = false)
+        )
+        assertEquals(2, state.runnableCount(quests))
+        assertEquals(listOf("wait_ok"), state.nextJoined(quests, "run").map { it.id })
+    }
+
+    @Test
+    fun switchingAccountDuringPauseDoesNotSendClosingHeartbeatOnNewAccount() = runTest {
+        val api = FakeDiscord(this, listOf(play("p").copy(target = 900.0)))
+        api.state.value = api.state.value.copy(userId = "userA")
+        val queue = queue(api)
+        queue.start(listOf("p"))
+        advanceTimeBy(5_000)
+        queue.pause()
+        api.state.value = api.state.value.copy(userId = "userB")
+        advanceUntilIdle()
+        assertEquals(listOf("beat p false @0"), api.calls)
+    }
+
+    @Test
+    fun failedClosingBeatStillConfirmsCompletionAndStopStartDoesNotFailNewItem() = runTest {
+        val api = FakeDiscord(this, listOf(play("p").copy(target = 20.0)))
+        var sent = 0
+        api.beatReply = {
+            sent++
+            when (sent) {
+                1 -> Reply(0, 200, value = 20.0, completed = false)
+                else -> Reply(0, 429, retryAfter = 5)
+            }
+        }
+        api.onReload = { api.state.update { s -> s.copy(quests = s.quests.map { it.copy(completed = true) }) } }
+        val queue = queue(api)
+        queue.start(listOf("p"))
+        advanceUntilIdle()
+        assertEquals(ItemStatus.DONE, queue.state.value.items.single().status)
+
+        val restarted = FakeDiscord(this, listOf(play("p").copy(target = 900.0)))
+        var holdClose: kotlinx.coroutines.CompletableDeferred<Reply>? = null
+        restarted.beatReply = {
+            if (restarted.calls.last().startsWith("beat p true")) {
+                val gate = kotlinx.coroutines.CompletableDeferred<Reply>()
+                holdClose = gate
+                Reply(0, 200)
+            } else {
+                null
+            }
+        }
+        val q2 = queue(restarted)
+        q2.start(listOf("p"))
+        advanceTimeBy(5_000)
+        q2.stop()
+        q2.start(listOf("p"))
+        advanceTimeBy(1_000)
+        assertEquals(ItemStatus.RUNNING, q2.state.value.items.single().status)
+        holdClose?.complete(Reply(0, 200))
+    }
+
+    @Test
+    fun acceleratedVideoSpeedFallsBackTo1xOn400() = runTest {
+        val api = FakeDiscord(this, listOf(watch("w").copy(target = 30.0)))
+        var rejectedOnce = false
+        api.watchReply = { at ->
+            if (!rejectedOnce && at == 20) {
+                rejectedOnce = true
+                Reply(0, 400, message = "too fast")
+            } else {
+                null
+            }
+        }
+        val queue = queue(api, videoSpeed = { 4 })
+        queue.start(listOf("w"))
+        advanceUntilIdle()
+        assertEquals(listOf("watch w 20 @5", "watch w 5 @10", "watch w 10 @15", "watch w 15 @20", "watch w 20 @25", "watch w 25 @30", "watch w 30 @35"), api.calls)
+        assertEquals(ItemStatus.DONE, queue.state.value.items.single().status)
+    }
+
+    @Test
+    fun aNewVideoSpeedCountsFromTheNextStepAndTheRunningItemKnowsIt() = runTest {
+        val api = FakeDiscord(this, listOf(watch("w").copy(target = 60.0)))
+        var speed = 1
+        val queue = queue(api, videoSpeed = { speed })
+        queue.start(listOf("w"))
+        advanceTimeBy(5_100)
+        speed = 4
+        advanceTimeBy(10_000)
+        assertEquals(4, queue.state.value.running?.speed)
+        advanceUntilIdle()
+        assertEquals(listOf("watch w 5 @5", "watch w 10 @10", "watch w 30 @15"), api.calls.take(3))
+        assertEquals(ItemStatus.DONE, queue.state.value.items.single().status)
+    }
+
+    @Test
+    fun aRefusedSpeedStaysAtOneForThatVideo() = runTest {
+        val api = FakeDiscord(this, listOf(watch("w").copy(target = 60.0)))
+        api.watchReply = { at -> if (at == 20) Reply(0, 400) else null }
+        val queue = queue(api, videoSpeed = { 4 })
+        queue.start(listOf("w"))
+        advanceTimeBy(6_000)
+        assertEquals(1, queue.state.value.running?.speed)
+        assertTrue(queue.state.value.running!!.slowed)
+    }
+
+    @Test
+    fun theLastStepOfAFastVideoIsNotSlowerThanTheRest() = runTest {
+        val api = FakeDiscord(this, listOf(watch("w").copy(target = 27.0)))
+        val queue = queue(api, videoSpeed = { 4 })
+        queue.start(listOf("w"))
+        advanceUntilIdle()
+        assertEquals(listOf("watch w 20 @5", "watch w 27 @7"), api.calls.take(2))
+    }
+
+    @Test
+    fun timeLeftFollowsTheSpeedOfVideosOnly() {
+        val video = watch("v").copy(target = 100.0, progress = 20.0)
+        val game = Quest("g", "g", task = "PLAY_ON_DESKTOP", target = 900.0, enrolled = true)
+        assertEquals(20.0, video.timeLeft(4), 0.0)
+        assertEquals(10.0, video.timeLeft(4, done = 60.0), 0.0)
+        assertEquals(900.0, game.timeLeft(4), 0.0)
+        val refused = QueueState(listOf(QueueItem("v", ItemStatus.RUNNING, value = 40.0, speed = 1), QueueItem("g")), QueuePhase.RUNNING)
+        assertEquals(960.0, refused.secondsLeft(listOf(video, game), speed = 4), 0.0)
+        assertEquals(920.0, refused.copy(items = listOf(QueueItem("v"), QueueItem("g"))).secondsLeft(listOf(video, game), speed = 4), 0.0)
     }
 }

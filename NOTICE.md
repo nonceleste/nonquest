@@ -1,6 +1,6 @@
 # Notice
 
-nonquest for Android
+nonquest for Android  
 Copyright (C) 2026 nonceleste
 
 nonquest is free software under the GNU General Public License, version 3. See [LICENSE](LICENSE).
@@ -14,4 +14,11 @@ These terms are added under section 7(b) and 7(c) of the GNU GPL, version 3.
 
 The nonquest name and logo identify the original project. Forks should use their own name and logo.
 
-The Orb and Nitro images belong to Discord Inc. They only label Discord's own rewards and are not covered by the license of this project.
+## Third-party material
+
+| Material | Author / Source | License |
+|---|---|---|
+| Nunito Sans | The Nunito Sans Project Authors | [SIL Open Font License 1.1](licenses/NunitoSans-OFL.txt) |
+| circle-flags | HatScripts | [MIT License](app/src/main/assets/flags/LICENSE.md) |
+
+The Orb and Nitro images belong to Discord Inc. and only label Discord's own rewards. The Discord and Telegram logos belong to their respective owners. None of these brand assets are covered by the license of this project.

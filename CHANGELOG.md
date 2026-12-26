@@ -1,5 +1,32 @@
 # Changelog
 
+## 1.2.0
+
+New
+
+- Global quests: a public list of quests in other countries, with the country you choose. It is off by default and gets no account data
+- Activity quests can run on the phone. nonquest asks first, names the permission and the risk, and reminds you if a permission may be left on Discord
+- Your Discord status can follow the music you play, with the cover of the song. You choose which apps count, and Spotify can stay with Discord's own link
+- Choose what your status shows first: the game, the music, or nonquest
+- Video speed for Watch quests in the Queue tab. 2x and 4x carry more risk, and nonquest goes back to 1x when Discord refuses
+- Swipe a profile to the left to edit or delete it
+- A link to the nonquest Discord server under About, opened with the profile you pick or in the Discord app
+
+Better
+
+- Claim leads you to each reward in turn, and every profile remembers where you want to claim
+- Running queues use exact wake alarms and keep the WebView renderer prioritized in the background
+- Shorter texts, flags beside the countries, and a public token console copy page (`docs/token.html`)
+
+Fixed
+
+- Queue notifications show confirmed remaining time instead of a chronometer that could tick below zero when paused by the system
+- New quest notifications also fire in the background when global quests are enabled and detect new account quests
+- Music and Discord status update immediately on track changes and restore after Discord reconnects
+- The token console snippet no longer breaks when shared through chat apps that parse `||` as spoiler tags
+- Switching accounts while a quest runs no longer touches the other account
+- The page of Discord no longer gets stuck after a reload
+
 ## 1.1.0
 
 New

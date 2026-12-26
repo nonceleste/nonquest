@@ -34,12 +34,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -57,6 +59,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nonquest.app.AppPrefs
 import com.nonquest.app.i18n.tr
 import com.nonquest.app.ui.common.LanguagePicker
@@ -64,9 +67,11 @@ import com.nonquest.app.ui.common.LookPicker
 import com.nonquest.app.ui.common.Motion
 import com.nonquest.app.ui.common.TermsList
 import com.nonquest.app.ui.common.TileIcon
+import com.nonquest.app.ui.common.TileLine
 import com.nonquest.app.ui.common.TileRow
 import com.nonquest.app.ui.common.WideButton
 import com.nonquest.app.ui.intro.NonquestWordmark
+import com.nonquest.app.ui.theme.LocalScreenChange
 
 private const val STEPS = 4
 
@@ -101,7 +106,7 @@ fun Onboarding(ready: Boolean, prefs: AppPrefs, onFinish: (startTour: Boolean) -
                 1 -> LanguageStep(prefs) { step = 2 }
                 2 -> LookStep(prefs) { step = 3 }
                 3 -> RulesStep { step = 4 }
-                else -> ReadyStep(onFinish)
+                else -> ReadyStep(prefs, onFinish)
             }
         }
     }
@@ -132,13 +137,18 @@ private fun StepPage(title: String, detail: String, buttons: @Composable ColumnS
 }
 
 @Composable
-private fun LanguageStep(prefs: AppPrefs, onNext: () -> Unit) = StepPage(
-    tr("Choose your language"), tr("You can change it later in Appearance."), { WideButton(tr("Continue"), onClick = onNext) }
-) { LanguagePicker(prefs::setLanguage) }
+private fun LanguageStep(prefs: AppPrefs, onNext: () -> Unit) {
+    val changeScreen = LocalScreenChange.current
+    StepPage(
+        tr("Choose a language"),
+        tr("Change it later in Appearance."),
+        buttons = { WideButton(tr("Continue"), onClick = onNext) }
+    ) { LanguagePicker { changeScreen { prefs.setLanguage(it) } } }
+}
 
 @Composable
 private fun LookStep(prefs: AppPrefs, onNext: () -> Unit) = StepPage(
-    tr("Pick a look"), tr("Tap one to see it right away."), { WideButton(tr("Continue"), onClick = onNext) }
+    tr("Choose a theme"), tr("Tap one to see it right away."), buttons = { WideButton(tr("Continue"), onClick = onNext) }
 ) { LookPicker(prefs) }
 
 @Composable
@@ -147,7 +157,7 @@ private fun RulesStep(onNext: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     StepPage(
         tr("Terms of use"), tr("Please read these points before you use nonquest."),
-        {
+        buttons = {
             HorizontalDivider(color = scheme.outlineVariant)
             Row(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).toggleable(agreed, role = Role.Checkbox) { agreed = it }.padding(vertical = 12.dp),
@@ -173,16 +183,17 @@ private fun CheckMark(checked: Boolean) {
 }
 
 @Composable
-private fun ReadyStep(onFinish: (Boolean) -> Unit) {
+private fun ReadyStep(prefs: AppPrefs, onFinish: (Boolean) -> Unit) {
     val context = LocalContext.current
     var allowed by remember { mutableStateOf(NotificationManagerCompat.from(context).areNotificationsEnabled()) }
     var refused by rememberSaveable { mutableStateOf(false) }
+    val global by prefs.globalQuestsEnabled.collectAsStateWithLifecycle()
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed = it; refused = !it }
     StepPage(
-        tr("You are ready"),
-        tr("Open your profile and sign in to Discord when you want to begin."),
-        {
-            WideButton(tr("Show me around")) { onFinish(true) }
+        tr("All set"),
+        tr("Open your profile and sign in to Discord to begin."),
+        buttons = {
+            WideButton(tr("Start the tour")) { onFinish(true) }
             WideButton(tr("Skip the tour"), primary = false) { onFinish(false) }
         }
     ) {
@@ -190,9 +201,16 @@ private fun ReadyStep(onFinish: (Boolean) -> Unit) {
             TileRow(
                 tr("Allow notifications"),
                 if (refused) tr("Not allowed. You can change this in your phone\u2019s settings for nonquest.") else tr("See quest progress while the screen is off"),
-                Modifier.toggleable(allowed, role = Role.Checkbox) { if (!allowed) ask.launch(Manifest.permission.POST_NOTIFICATIONS) },
+                Modifier.toggleable(allowed, role = Role.Switch) { if (!allowed) ask.launch(Manifest.permission.POST_NOTIFICATIONS) },
                 art = { TileIcon(Icons.Outlined.Notifications) }
-            ) { CheckMark(allowed) }
+            ) { Switch(allowed, onCheckedChange = null) }
+            TileLine()
         }
+        TileRow(
+            tr("Show global quests"),
+            tr("See quests from other countries too. The public list comes from discordquest.com and gets no account data."),
+            Modifier.toggleable(global, role = Role.Switch, onValueChange = prefs::setGlobalQuestsEnabled),
+            art = { TileIcon(Icons.Outlined.Language) }
+        ) { Switch(global, onCheckedChange = null) }
     }
 }

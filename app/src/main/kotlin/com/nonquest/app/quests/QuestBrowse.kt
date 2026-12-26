@@ -33,7 +33,7 @@ val Quest.status: QuestStatus get() = when {
 val Quest.category: QuestCategory get() = when {
     claimed -> QuestCategory.CLAIMED
     readyToClaim -> QuestCategory.READY
-    canRun -> QuestCategory.PHONE
+    canRun || runsActivity -> QuestCategory.PHONE
     else -> QuestCategory.OTHER
 }
 

@@ -10,8 +10,11 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SportsEsports
+import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
@@ -27,6 +30,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -44,69 +48,138 @@ import com.nonquest.app.status.GameStatus
 import com.nonquest.app.status.MAX_HOURS
 import com.nonquest.app.status.MAX_LINE_CHARS
 import com.nonquest.app.status.PhotoPhase
+import com.nonquest.app.status.ShownGame
 import com.nonquest.app.status.StatusDesk
 import com.nonquest.app.status.StatusKind
+import com.nonquest.app.status.StatusSource
 import com.nonquest.app.status.TimeKind
 import com.nonquest.app.status.cleanLink
+import com.nonquest.app.status.follows
 import com.nonquest.app.ui.common.SubPageScaffold
 import com.nonquest.app.ui.common.WideButton
 import com.nonquest.app.ui.quests.ConfirmDialog
 
+/** What shows now, and which sources may show, from first to last. Music and games have a page of their own. */
 @Composable
-fun StatusPage(desk: StatusDesk, onPickGame: () -> Unit, onBack: () -> Unit) {
+fun StatusPage(desk: StatusDesk, onMusic: () -> Unit, onGame: () -> Unit, onBack: () -> Unit) {
     val settings by desk.settings.collectAsStateWithLifecycle()
     val shown by desk.shown.collectAsStateWithLifecycle()
+    val promoting by desk.promoting.collectAsStateWithLifecycle()
+    val phase by desk.phase.collectAsStateWithLifecycle()
+    val report by desk.report.collectAsStateWithLifecycle()
+    val gamesAllowed by desk.watcher.allowed.collectAsStateWithLifecycle()
+    val musicAllowed by desk.music.allowed.collectAsStateWithLifecycle()
+    var askingToPromote by remember { mutableStateOf(false) }
+    val scheme = MaterialTheme.colorScheme
+    LifecycleResumeEffect(desk) {
+        desk.watcher.refreshAccess()
+        desk.music.refreshAccess()
+        onPauseOrDispose {}
+    }
+    val players by produceState(emptyList<String>(), settings, musicAllowed) { value = desk.music.apps().filter { settings.follows(it.packageName, it.known) }.map { it.label } }
+    fun promote(on: Boolean) = if (on) askingToPromote = true else desk.edit { it.copy(promote = false) }
+    val questsShown = shown.source == StatusSource.QUEST
+    SubPageScaffold(tr("Discord status"), onBack) {
+        Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Column(Modifier.fillMaxWidth().background(scheme.surfaceContainer, RoundedCornerShape(18.dp)).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                StatusPreview(shown, cleanLink(shown.game.image), settings.enabled || promoting, 72.dp)
+                if (!questsShown) StatusButtons(settings.game) { changed -> desk.edit { it.copy(game = changed) } }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(phaseText(phase), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                    StatusSwitch(desk)
+                }
+                if (report?.imageRefused == true) Text(tr("Discord rejected the picture."), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(tr("What may show"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(tr("The one at the top shows first. Drag the handle on the right to change the order."), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+            }
+            SourceList(
+                settings.ranking.map { source ->
+                    when (source) {
+                        StatusSource.GAME -> SourceRow(
+                            source, Icons.Rounded.SportsEsports, tr("Game"),
+                            when {
+                                settings.detectGames && !gamesAllowed -> tr("Usage access is still off")
+                                settings.detectGames -> tr("Follows the game you open")
+                                settings.game.name.isNotBlank() -> tr("Your own: %s", settings.game.name)
+                                else -> tr("Nothing set yet")
+                            },
+                            settings.isComplete || settings.followsGames,
+                            onSwitch = { on ->
+                                desk.edit { it.copy(showGame = on) }
+                                if (on && !desk.settings.value.run { isComplete || followsGames }) onGame()
+                            }, onOpen = onGame
+                        )
+                        StatusSource.MUSIC -> SourceRow(
+                            source, Icons.Rounded.MusicNote, tr("Music"),
+                            when {
+                                settings.detectMusic && !musicAllowed -> tr("Notification access is still off")
+                                players.isEmpty() -> tr("The song you play")
+                                players.size == 1 -> players.first()
+                                else -> tr("%s and %s more", players.first(), players.size - 1)
+                            },
+                            settings.detectMusic,
+                            onSwitch = { on ->
+                                desk.edit { it.copy(detectMusic = on) }
+                                if (on && !musicAllowed) onMusic()
+                            }, onOpen = onMusic
+                        )
+                        StatusSource.QUEST -> SourceRow(source, Icons.Rounded.VideoLibrary, tr("Quests"), tr("nonquest, while quests run"), settings.promote == true, ::promote) { promote(settings.promote != true) }
+                    }
+                }
+            ) { order -> desk.edit { it.copy(order = order) } }
+            Text(tr("Keep nonquest in your recent apps. Swiping it away ends the status."), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+        }
+    }
+    if (askingToPromote) PromoteDialog { yes -> askingToPromote = false; if (yes) desk.edit { it.copy(accepted = true, promote = true) } }
+}
+
+@Composable
+fun MusicPage(desk: StatusDesk, account: String, onBack: () -> Unit) = SubPageScaffold(tr("Music"), onBack) {
+    Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) { MusicSettings(desk, account) }
+}
+
+/** Follows the game that is open, or shows the one filled in here. */
+@Composable
+fun GamePage(desk: StatusDesk, onPickGame: () -> Unit, onBack: () -> Unit) {
+    val settings by desk.settings.collectAsStateWithLifecycle()
     val allowed by desk.watcher.allowed.collectAsStateWithLifecycle()
     val photo by desk.photo.collectAsStateWithLifecycle()
     var asking by remember { mutableStateOf(false) }
-    var askingToPromote by remember { mutableStateOf(false) }
-    val promoting by desk.promoting.collectAsStateWithLifecycle()
     var resetting by remember { mutableStateOf(false) }
     var picturing by rememberSaveable { mutableStateOf(false) }
     var resetCount by remember { mutableIntStateOf(0) }
-    val phase by desk.phase.collectAsStateWithLifecycle()
-    val report by desk.report.collectAsStateWithLifecycle()
     val scheme = MaterialTheme.colorScheme
     LifecycleResumeEffect(desk) {
         desk.watcher.refreshAccess()
         onPauseOrDispose {}
     }
     fun edit(change: GameStatus.() -> GameStatus) = desk.edit { it.copy(game = it.game.change()) }
-    SubPageScaffold(tr("Discord status"), onBack) {
+    SubPageScaffold(tr("Game"), onBack) {
         Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Column(Modifier.fillMaxWidth().background(scheme.surfaceContainer, RoundedCornerShape(18.dp)).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                StatusPreview(shown, cleanLink(shown.game.image), settings.enabled || promoting, 72.dp, onPicture = if (shown.detected || promoting) null else ({ picturing = true }))
-                if (!promoting) StatusButtons(settings.game) { changed -> edit { changed } }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(phaseText(phase), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                    StatusSwitch(desk)
-                }
-                when {
-                    photo == PhotoPhase.SENDING -> tr("Uploading the photo")
-                    photo == PhotoPhase.FAILED -> tr("The photo was not sent. Try again.")
-                    report?.imageRefused == true -> tr("Discord did not take the picture.")
-                    else -> null
-                }?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant) }
-            }
-            Text(tr("Keep nonquest in your recent apps. Swiping it away ends the status."), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
-            Toggle(
-                tr("Show nonquest while quests run"),
-                tr("Your status says Playing nonquest, with the logo and a link. Your own game comes first when the status is on."),
-                settings.promote == true
-            ) { on -> if (on) askingToPromote = true else desk.edit { it.copy(promote = false) } }
             Toggle(
                 tr("Follow the game I play"),
-                if (settings.detectGames && !allowed) tr("Usage access is still off, so nothing is detected yet.") else tr("On: the status changes by itself when you open a game. Off: only the game you fill in below shows."),
+                if (settings.detectGames && !allowed) tr("Usage access is still off, so nothing is detected yet.") else tr("Shows the game you open, and takes it away when you leave it."),
                 settings.detectGames
             ) { on ->
-                desk.edit { it.copy(detectGames = on) }
+                desk.edit { it.copy(detectGames = on, showGame = it.showGame || on) }
                 asking = on && !allowed
             }
             if (settings.detectGames && !allowed) WideButton(tr("Allow usage access"), primary = false) { asking = true }
-            Text(tr("Your own game"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(tr("Your own game"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(tr("Shows when no open game and no song does."), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+            }
+            StatusPreview(ShownGame(settings.game, 0), cleanLink(settings.game.image), running = false, 72.dp, onPicture = { picturing = true })
+            when (photo) {
+                PhotoPhase.SENDING -> tr("Uploading the photo")
+                PhotoPhase.FAILED -> tr("The photo was not sent. Try again.")
+                PhotoPhase.IDLE -> null
+            }?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant) }
             WideButton(tr("Pick a game"), icon = Icons.Rounded.Search, onClick = onPickGame)
             key(resetCount) {
-                Menu(tr("Kind"), settings.game.kind, StatusKind.entries, { it.label }) { edit { copy(kind = it) } }
+                Menu(tr("Type"), settings.game.kind, StatusKind.entries, { it.label }) { edit { copy(kind = it) } }
                 Line(tr("Name of the game"), settings.game.name) { edit { copy(name = it) } }
                 Line(tr("First line"), settings.game.first) { edit { copy(first = it) } }
                 Line(tr("Second line"), settings.game.second) { edit { copy(second = it) } }
@@ -127,11 +200,10 @@ fun StatusPage(desk: StatusDesk, onPickGame: () -> Unit, onBack: () -> Unit) {
         onDismiss = { resetting = false },
         danger = true
     )
-    if (askingToPromote) PromoteDialog { yes -> askingToPromote = false; if (yes) desk.edit { it.copy(accepted = true, promote = true) } }
     if (picturing) PictureSheet(desk, settings.game.image, onDismiss = { picturing = false })
     if (asking) ConfirmDialog(
         title = tr("Allow usage access?"),
-        detail = tr("Android needs this so nonquest can see which game is open. nonquest looks only for games. The list of your apps stays on this phone, and only the name and picture of the open game go to Discord."),
+        detail = tr("nonquest uses this to see which game is open. Your app list stays on this phone. Only the open game\u2019s name and picture go to Discord."),
         confirm = tr("Open settings"),
         onConfirm = { asking = false; desk.watcher.askAccess() },
         onDismiss = { asking = false },
@@ -140,7 +212,7 @@ fun StatusPage(desk: StatusDesk, onPickGame: () -> Unit, onBack: () -> Unit) {
 }
 
 @Composable
-private fun Toggle(title: String, detail: String, checked: Boolean, onChange: (Boolean) -> Unit) =
+internal fun Toggle(title: String, detail: String, checked: Boolean, onChange: (Boolean) -> Unit) =
     Row(Modifier.fillMaxWidth().toggleable(checked, role = Role.Switch, onValueChange = onChange), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyLarge)

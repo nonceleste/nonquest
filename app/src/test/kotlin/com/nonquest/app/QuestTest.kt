@@ -1,20 +1,24 @@
 package com.nonquest.app
 
 import com.nonquest.app.discord.PageMessage
+import com.nonquest.app.discord.SERVER_PAGE
 import com.nonquest.app.discord.SessionPhase
 import com.nonquest.app.discord.SessionState
 import com.nonquest.app.discord.cleanToken
 import com.nonquest.app.discord.isLockedToken
 import com.nonquest.app.discord.desktopSiteAgent
 import com.nonquest.app.discord.isDiscordPage
+import com.nonquest.app.discord.questDeepLink
 import com.nonquest.app.discord.reduce
 import com.nonquest.app.discord.tokenScript
 import com.nonquest.app.quests.ClaimPlace
 import com.nonquest.app.quests.Quest
 import com.nonquest.app.quests.claimPlace
+import com.nonquest.app.quests.claimRound
 import com.nonquest.app.quests.durationLabel
 import com.nonquest.app.quests.endLabel
 import com.nonquest.app.quests.matching
+import com.nonquest.app.quests.nextToClaim
 import com.nonquest.app.quests.statusLine
 import com.nonquest.app.quests.subtitle
 import com.nonquest.app.quests.visibleAt
@@ -65,7 +69,7 @@ class QuestTest {
         assertTrue(SessionState().reduce(PageMessage.Quests(listOf(quest("a"))), 5).quests.isEmpty())
         val failed = signedIn.reduce(PageMessage.Quests(listOf(quest("a"))), 5).reduce(PageMessage.Error(429), 6)
         assertEquals(1, failed.quests.size)
-        assertTrue(failed.problem!!.contains("slow down"))
+        assertTrue(failed.problem!!.contains("Too many requests"))
     }
 
     @Test
@@ -78,6 +82,9 @@ class QuestTest {
     @Test
     fun trustsOnlyTheDiscordOrigin() {
         assertTrue(isDiscordPage("https://discord.com/channels/@me"))
+        assertEquals("discord://app/quests/12345", questDeepLink("12345"))
+        assertTrue(isDiscordPage(SERVER_PAGE))
+        assertTrue(runCatching { questDeepLink("../x") }.isFailure)
         listOf(
             null, "http://discord.com", "https://discord.com.evil.com", "https://evil.com/discord.com",
             "https://x@discord.com", "https://discord.com:444", "https://ptb.discord.com", "javascript:alert(1)"
@@ -109,6 +116,7 @@ class QuestTest {
     fun shortTimesStayInSeconds() {
         assertEquals("35 sec of 70 sec, 35 sec left", quest("a").copy(target = 70.0, progress = 35.0, enrolled = true).statusLine())
         assertEquals(listOf("1 min", "2 min", "3 min"), listOf(60.0, 120.0, 150.0).map(::durationLabel))
+        assertEquals(listOf("59 min", "1 h", "2 h 20 min"), listOf(3540.0, 3600.0, 8400.0).map(::durationLabel))
     }
 
     @Test
@@ -137,6 +145,20 @@ class QuestTest {
     fun aFailedBalanceKeepsTheLastOne() {
         val known = signedIn.reduce(PageMessage.Quests(emptyList(), orbs = 700), 1)
         assertEquals(700, known.reduce(PageMessage.Quests(emptyList(), orbs = -1), 2).orbs)
+    }
+
+    @Test
+    fun aClaimRoundKeepsItsOrderAndSkipsWhatIsClaimed() {
+        val ready = listOf("a", "b", "c").map { quest(it).copy(completed = true) }
+        val round = claimRound(emptyList(), ready + quest("open"), "b", 50)
+        assertEquals(listOf("a", "b", "c"), round)
+        assertEquals("c", ready.nextToClaim("b")?.id)
+        assertEquals("a", ready.nextToClaim("c")?.id)
+        val later = ready.map { if (it.id == "b") it.copy(claimed = true) else it }
+        assertEquals(round, claimRound(round, later, "b", 50))
+        assertEquals("c", later.nextToClaim("a")?.id)
+        assertNull(later.filter { it.id == "b" }.nextToClaim("b"))
+        assertNull(listOf(ready.first()).nextToClaim("a"))
     }
 
     @Test

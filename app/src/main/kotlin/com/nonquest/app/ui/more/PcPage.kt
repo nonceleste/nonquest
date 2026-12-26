@@ -40,7 +40,7 @@ fun PcPage(onBack: () -> Unit) {
             Icon(Icons.Outlined.DesktopWindows, contentDescription = null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(56.dp))
             Text(tr("Game quests also run on a computer"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
             Text(
-                tr("On this phone, nonquest tells Discord it is the desktop app. Discord may sign you out or restrict your account for that. Playing on your computer avoids it."),
+                tr("nonquest identifies itself to Discord as the desktop app, so your account may be signed out or restricted. Playing on a computer is safer."),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
@@ -58,7 +58,7 @@ fun PcPage(onBack: () -> Unit) {
         )
         AboutDivider()
         AboutHeader(tr("Run quests on your PC"))
-        AboutRow(Icons.Outlined.Public, "questku", tr("Our tool for Discord in your computer\u2019s browser. Its setup guide is on GitHub. Discord may sign you out or restrict your account for using it."), QUESTKU_URL)
+        AboutRow(Icons.Outlined.Public, "questku", tr("A browser tool from the maker of nonquest. The guide is on GitHub. Your account may be signed out or restricted."), QUESTKU_URL)
         AboutDivider()
         AboutHeader(tr("Good to know"))
         AboutRow(Icons.Outlined.Download, tr("Get Discord for your computer"), "discord.com/download", DISCORD_DOWNLOAD_URL)

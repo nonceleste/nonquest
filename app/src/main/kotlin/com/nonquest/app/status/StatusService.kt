@@ -83,8 +83,10 @@ class StatusService : Service() {
         // A group of its own, so Android does not stack it with the queue.
         val builder = app.notices.builder(Channel.STATUS, Destination.HOME).setOngoing(true).setSilent(true).setOnlyAlertOnce(true).setShowWhen(false).setGroup("status")
             .addAction(0, tr("Turn off"), off)
-        return app.notices.card(builder, tr("Discord status is on"), status?.name ?: tr("Waiting for a game"), R.color.notif_timer_calm)
+        return app.notices.card(builder, tr("Discord status is on"), status?.line() ?: tr("Waiting for a game or music"), R.color.notif_timer_calm)
     }
+
+    private fun DiscordStatus.line(): String = if (type == StatusKind.LISTENING.code && details.isNotBlank()) listOf(details, state).filter { it.isNotBlank() }.joinToString(", ") else name
 
     companion object {
         private const val ACTION_OFF = "off"

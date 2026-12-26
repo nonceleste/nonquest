@@ -1,5 +1,6 @@
 package com.nonquest.app.accounts
 
+import com.nonquest.app.quests.ClaimPlace
 import kotlinx.serialization.Serializable
 
 const val MAX_NAME_CHARS = 30
@@ -24,7 +25,9 @@ data class Account(
     val orbs: Int? = null,
     /** The earliest deadline among the rewards that wait here, and the deadline a reminder was shown for. */
     val rewardUntil: Long? = null,
-    val remindedOf: Long? = null
+    val remindedOf: Long? = null,
+    /** Null asks at the next claim. */
+    val claimPlace: ClaimPlace? = null
 ) {
     /** The name on Discord, unless the user gave the profile a name of their own. */
     val title: String get() = if (userName.isNotBlank() && DEFAULT_NAME.matches(name)) userName else name
@@ -56,6 +59,9 @@ data class Accounts(val list: List<Account>, val activeId: String, val pendingDe
     fun update(id: String, change: (Account) -> Account): Accounts = copy(list = list.map { if (it.id == id) change(it) else it })
 
     fun activate(id: String): Accounts = if (list.any { it.id == id }) copy(activeId = id) else this
+
+    /** Earlier versions had one answer for all profiles. */
+    fun withClaimPlace(shared: ClaimPlace): Accounts = copy(list = list.map { it.copy(claimPlace = it.claimPlace ?: shared) })
 
     /** The last profile stays, because the app always needs one to sign in with. */
     fun remove(id: String): Accounts {

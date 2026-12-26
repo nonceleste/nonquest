@@ -7,8 +7,9 @@ enum class ItemStatus { WAITING, JOINING, RUNNING, DONE, FAILED }
 
 enum class QueuePhase { IDLE, RUNNING, PAUSED }
 
+/** [speed] is what a running video really runs at, which is 1 when Discord [slowed] it. */
 @Serializable
-data class QueueItem(val id: String, val status: ItemStatus = ItemStatus.WAITING, val value: Double = 0.0, val reason: String? = null)
+data class QueueItem(val id: String, val status: ItemStatus = ItemStatus.WAITING, val value: Double = 0.0, val reason: String? = null, val speed: Int = 1, val slowed: Boolean = false)
 
 /** [resumeAt] is when Discord's join limit ends. The queue goes on by itself then, and only then. */
 @Serializable
@@ -55,6 +56,18 @@ data class QueueState(val items: List<QueueItem> = emptyList(), val phase: Queue
         .mapNotNull { item -> quests.find { it.id == item.id && !it.completed } }
         .sortedWith(compareBy({ !it.enrolled }, { it.secondsLeft }))
 
-    fun secondsLeft(quests: List<Quest>): Double = (waiting + listOfNotNull(running))
-        .sumOf { item -> quests.find { it.id == item.id }?.let { (it.target - maxOf(it.progress, item.value)).coerceAtLeast(0.0) } ?: 0.0 }
+    /** Joined quests waiting behind [currentId]. */
+    fun nextJoined(quests: List<Quest>, currentId: String?): List<Quest> =
+        inOrder(quests).filter { it.enrolled && it.id != currentId }
+
+    /** Count of joined quests actually shown in the Running tab. */
+    fun runnableCount(quests: List<Quest>): Int {
+        if (!isOpen) return 0
+        val current = quests.find { it.id == running?.id } ?: next(quests) ?: return 0
+        return 1 + nextJoined(quests, current.id).size
+    }
+
+    /** [speed] is the one for videos that still wait. */
+    fun secondsLeft(quests: List<Quest>, speed: Int): Double = (waiting + listOfNotNull(running))
+        .sumOf { item -> quests.find { it.id == item.id }?.timeLeft(if (item.status == ItemStatus.RUNNING) item.speed else speed, item.value) ?: 0.0 }
 }

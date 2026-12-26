@@ -12,6 +12,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -23,6 +24,7 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nonquest.app.navigation.AppNavigation
 import com.nonquest.app.notice.Destination
+import com.nonquest.app.queue.QueuePhase
 import com.nonquest.app.ui.intro.LaunchIntro
 import com.nonquest.app.ui.theme.PuddleThemeHost
 import kotlinx.coroutines.delay
@@ -31,20 +33,22 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         val app = application as NonquestApp
         // A running queue keeps the process alive for hours, so this looks at how the screen was opened and not at the process.
-        val playIntro = !rebuilt && intent.action == Intent.ACTION_MAIN
+        val alreadyActive = app.session.page.value != null || app.session.isKeepingPage || app.queue.state.value.phase == QueuePhase.RUNNING || app.status.running.value
+        val playIntro = savedInstanceState == null && !rebuilt && !alreadyActive && intent.action == Intent.ACTION_MAIN
         rebuilt = false
         var splashGone by mutableStateOf(false)
+        var barsReset by mutableIntStateOf(0)
         // The app's cat starts exactly where the splash cat stands, so the splash must vanish without a fade.
         installSplashScreen().setOnExitAnimationListener { splash ->
             splash.remove()
+            // The splash library has just put the bar colors of the theme back, which are black.
+            drawBehindBars()
+            barsReset++
             splashGone = true
         }
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) take(intent)
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
-        )
+        drawBehindBars()
         setContent {
             val welcomed by app.prefs.welcomed.collectAsStateWithLifecycle()
             val followSystem by app.prefs.followSystem.collectAsStateWithLifecycle()
@@ -62,7 +66,7 @@ class MainActivity : ComponentActivity() {
                 delay(1500)
                 splashGone = true
             }
-            LaunchedEffect(barsDark, welcomed, introDone) {
+            LaunchedEffect(barsDark, welcomed, introDone, barsReset) {
                 val lightBars = welcomed && introDone && !barsDark
                 WindowCompat.getInsetsController(window, window.decorView).apply {
                     isAppearanceLightStatusBars = lightBars
@@ -70,7 +74,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
             PuddleThemeHost(dark, onStatusBarTheme = { barsDark = it }) {
-                AppNavigation(app.session, app.accounts, app.prefs, app.desk, app.status, app.updater, app.notices, app.request, splashGone, introDone, onWordmarkPlaced = { wordmark = it })
+                AppNavigation(app.session, app.accounts, app.prefs, app.desk, app.status, app.updater, app.notices, app.globalQuests, app::refreshGlobalQuests, app.request, splashGone, introDone, onWordmarkPlaced = { wordmark = it })
                 if (!introDone) LaunchIntro(splashGone, wordmark, onFinished = { introDone = true })
             }
         }
@@ -82,6 +86,11 @@ class MainActivity : ComponentActivity() {
             override fun onDestroy(owner: LifecycleOwner) = app.session.dropParking(parking)
         })
     }
+
+    private fun drawBehindBars() = enableEdgeToEdge(
+        statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+        navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
+    )
 
     override fun onDestroy() {
         rebuilt = isChangingConfigurations

@@ -36,6 +36,7 @@ data class Quest(
     /** The avatar decoration this quest gives, on a clear background. */
     val decoration: String = "",
     val task: String = "",
+    val appId: String = "",
     val target: Double = 0.0,
     val progress: Double = 0.0,
     val rewardKinds: List<String> = emptyList(),
@@ -50,8 +51,13 @@ data class Quest(
 ) {
     val readyToClaim: Boolean get() = completed && !claimed
     val canRun: Boolean get() = (task in WATCH_TASKS || task in HEARTBEAT_TASKS) && target > 0 && !completed
+    /** Runs through [AchievementRunner] and never through the queue. */
+    val runsActivity: Boolean get() = task == "ACHIEVEMENT_IN_ACTIVITY" && appId.isNotBlank() && target > 0 && !completed
+    val isVideo: Boolean get() = task in WATCH_TASKS
     val needsConsole: Boolean get() = task in CONSOLE_TASKS
     val secondsLeft: Double get() = (target - progress).coerceAtLeast(0.0)
+    /** How long it still takes. Only videos can run faster than [secondsLeft] says. */
+    fun timeLeft(speed: Int, done: Double = progress): Double = (target - maxOf(progress, done)).coerceAtLeast(0.0) / if (isVideo) speed.coerceAtLeast(1) else 1
     val inProgress: Boolean get() = enrolled && !completed
     val fraction: Float get() = if (completed) 1f else if (target > 0) (progress / target).toFloat().coerceIn(0f, 1f) else 0f
 }
@@ -68,7 +74,7 @@ fun Quest.orbsFor(nitro: Boolean): Int = if (nitro && premiumOrbs > orbs) premiu
 
 fun Quest.title(nitro: Boolean = false): String = if (orbs > 0) tr("%s Orbs", formatCount(orbsFor(nitro))) else reward
 
-fun formatCount(value: Int): String = "%,d".format(Locale.ENGLISH, value)
+fun formatCount(value: Int): String = "%,d".format(Locale.forLanguageTag(AppLanguage.current.code), value)
 
 /** How much more Orbs a Nitro member gets, such as 1.2x. Null when the quest has no such bonus. */
 fun Quest.nitroBonus(): String? {
@@ -83,10 +89,10 @@ fun Quest.subtitle(): String = when {
     else -> "$name ($game)"
 }
 
-fun Quest.statusLine(nitro: Boolean = false): String = when {
+fun Quest.statusLine(nitro: Boolean = false, speed: Int = 1): String = when {
     claimed -> if (claimedAt > 0) tr("Claimed %s", dateLabel(claimedAt)) else tr("Claimed")
     readyToClaim -> if (claimUntil > 0) tr("Claim before %s", dateLabel(claimUntil)) else tr("Ready to claim")
-    progress > 0 && target > 0 -> tr("%s of %s, %s left", elapsedLabel(progress), durationLabel(target), durationLabel(secondsLeft))
+    progress > 0 && target > 0 -> tr("%s of %s, %s left", elapsedLabel(progress), durationLabel(target), durationLabel(timeLeft(speed)))
     else -> goal(nitro)
 }
 
@@ -123,8 +129,15 @@ fun finishedLabel(count: Int): String = if (count == 1) tr("1 quest finished") e
 /** Counts only full minutes, so the time done and the time left add up. */
 fun elapsedLabel(seconds: Double): String = durationLabel(if (seconds < SHORT) seconds else seconds - seconds % 60)
 
-fun durationLabel(seconds: Double): String =
-    if (seconds < SHORT && seconds != 60.0) tr("%s sec", ceil(seconds).toInt()) else tr("%s min", ceil(seconds / 60).toInt())
+fun durationLabel(seconds: Double): String {
+    if (seconds < SHORT && seconds != 60.0) return tr("%s sec", ceil(seconds).toInt())
+    val minutes = ceil(seconds / 60).toInt()
+    return when {
+        minutes < 60 -> tr("%s min", minutes)
+        minutes % 60 == 0 -> tr("%s h", minutes / 60)
+        else -> tr("%s h %s min", minutes / 60, minutes % 60)
+    }
+}
 
 /** Below this, rounding to minutes would tell a very different time. */
 private const val SHORT = 120

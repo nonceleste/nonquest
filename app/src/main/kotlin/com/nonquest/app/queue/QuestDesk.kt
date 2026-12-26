@@ -1,5 +1,6 @@
 package com.nonquest.app.queue
 
+import com.nonquest.app.quests.ActivityDesk
 import com.nonquest.app.quests.Quest
 import com.nonquest.app.quests.QuestFilter
 import com.nonquest.app.quests.QuestSort
@@ -8,7 +9,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /** What the quest screens can do. Selection lives here so the Quests tab and the panel over Discord share it. */
-class QuestDesk(val queue: QuestQueue) {
+class QuestDesk(val queue: QuestQueue, val activities: ActivityDesk) {
     private val _selected = MutableStateFlow(emptySet<String>())
     val selected: StateFlow<Set<String>> = _selected.asStateFlow()
 

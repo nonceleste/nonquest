@@ -4,7 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.content.edit
 import com.nonquest.app.i18n.AppLanguage
-import com.nonquest.app.quests.ClaimPlace
+import com.nonquest.app.quests.normalizeCountryCode
 import java.util.Locale
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -21,12 +21,14 @@ class AppPrefs(context: Context) {
     private val _followSystem = MutableStateFlow(store.getBoolean("follow_system", false))
     val followSystem = _followSystem.asStateFlow()
 
-    private val _claimPlace = MutableStateFlow(ClaimPlace.entries.find { it.name == store.getString("claim_place", null) } ?: oldClaimPlace())
-    val claimPlace = _claimPlace.asStateFlow()
+    private val _globalQuestsEnabled = MutableStateFlow(store.getBoolean("global_quests_enabled", false))
+    val globalQuestsEnabled = _globalQuestsEnabled.asStateFlow()
 
-    // Version 0.0.1 had a switch, which only counts when the user touched it.
-    private fun oldClaimPlace(): ClaimPlace? =
-        if ("claim_here" !in store) null else if (store.getBoolean("claim_here", false)) ClaimPlace.HERE else ClaimPlace.APP
+    private val _globalQuestCountry = MutableStateFlow(store.getString("global_quest_country", "").orEmpty())
+    val globalQuestCountry = _globalQuestCountry.asStateFlow()
+
+    private val _videoSpeed = MutableStateFlow(store.getInt("video_speed", 1).takeIf { it in VIDEO_SPEEDS } ?: 1)
+    val videoSpeed = _videoSpeed.asStateFlow()
 
     var updateCheckedAt: Long
         get() = store.getLong("update_checked_at", 0)
@@ -51,17 +53,25 @@ class AppPrefs(context: Context) {
 
     fun setWelcomed(value: Boolean = true) = save("welcomed", value, _welcomed)
 
-    /** Null asks again at the next claim. */
-    fun setClaimPlace(value: ClaimPlace?) {
-        store.edit {
-            remove("claim_here")
-            putString("claim_place", value?.name)
-        }
-        _claimPlace.value = value
-    }
-
     fun setDarkTheme(value: Boolean) = save("dark_theme", value, _darkTheme)
     fun setFollowSystem(value: Boolean) = save("follow_system", value, _followSystem)
+    fun setGlobalQuestsEnabled(value: Boolean) = save("global_quests_enabled", value, _globalQuestsEnabled)
+
+    fun setVideoSpeed(value: Int) {
+        val clean = value.takeIf { it in VIDEO_SPEEDS } ?: 1
+        if (_videoSpeed.value == clean) return
+        store.edit { putInt("video_speed", clean) }
+        _videoSpeed.value = clean
+    }
+
+    fun setGlobalQuestCountry(code: String) {
+        val clean = normalizeCountryCode(code)
+        store.edit { putString("global_quest_country", clean) }
+        _globalQuestCountry.value = clean
+    }
+
+    fun effectiveGlobalQuestCountry(): String =
+        _globalQuestCountry.value.ifBlank { normalizeCountryCode(Locale.getDefault().country) }
 
     fun isGuideSeen(id: String): Boolean = id in store.getStringSet("seen_guides", emptySet()).orEmpty()
 
@@ -74,5 +84,9 @@ class AppPrefs(context: Context) {
         if (flow.value == value) return
         store.edit { putBoolean(key, value) }
         flow.value = value
+    }
+
+    companion object {
+        val VIDEO_SPEEDS = setOf(1, 2, 4)
     }
 }

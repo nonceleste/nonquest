@@ -32,6 +32,7 @@ import androidx.webkit.WebViewFeature
 import com.nonquest.app.BuildConfig
 import com.nonquest.app.accounts.Account
 import com.nonquest.app.accounts.AccountStore
+import com.nonquest.app.quests.AchievementDiscord
 import com.nonquest.app.quests.visibleAt
 import com.nonquest.app.queue.QuestApi
 import java.io.ByteArrayInputStream
@@ -48,6 +49,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -56,7 +59,7 @@ enum class ClaimStep { FINDING, MARKED, PRESSED, MISSING }
 
 data class Claim(val id: String, val step: ClaimStep = ClaimStep.FINDING)
 
-class DiscordSession(private val app: Context, private val accounts: AccountStore) : QuestApi {
+class DiscordSession(private val app: Context, private val accounts: AccountStore) : QuestApi, AchievementDiscord {
     private val _state = MutableStateFlow(SessionState())
     override val state: StateFlow<SessionState> = _state.asStateFlow()
 
@@ -75,6 +78,11 @@ class DiscordSession(private val app: Context, private val accounts: AccountStor
     private var questToShow: String? = null
 
     private val pending = mutableMapOf<Int, CompletableDeferred<PageMessage.Reply>>()
+    private val pendingOAuth = mutableMapOf<Int, CompletableDeferred<PageMessage.OAuth>>()
+    private val oauthOrigins = mutableMapOf<String, Pair<Int, String>>()
+    private val beatLock = Mutex()
+    @Volatile private var pageEpoch = 0
+    @Volatile private var syncAfterBeat = false
     private var requestCount = 0
     private var crashedAt = -CRASH_PAUSE_MS
     private var parking: FrameLayout? = null
@@ -144,7 +152,7 @@ class DiscordSession(private val app: Context, private val accounts: AccountStor
         require(id.all(Char::isDigit))
         _claiming.value = if (claim) Claim(id) else null
         if (_page.value?.url?.startsWith(QUEST_HOME) == true && !_loading.value) {
-            runOnDiscord("window.__nonquestLayout?.showQuest('$id')")
+            runOnDiscord("window.__nonquestLayout?.closeDialog();window.__nonquestLayout?.showQuest('$id')")
         } else {
             questToShow = id
             open(questPage(id))
@@ -156,7 +164,13 @@ class DiscordSession(private val app: Context, private val accounts: AccountStor
         questToShow = null
     }
 
-    private val keepers = PageKeepers { (_page.value as? DiscordWebView)?.keepRunning = it }
+    private val keepers = PageKeepers { keep -> (_page.value as? DiscordWebView)?.let { applyKeepRunning(it, keep) } }
+    val isKeepingPage: Boolean get() = keepers.any
+
+    private fun applyKeepRunning(view: DiscordWebView, keep: Boolean) {
+        view.keepRunning = keep
+        view.setRendererPriorityPolicy(if (keep) WebView.RENDERER_PRIORITY_IMPORTANT else WebView.RENDERER_PRIORITY_BOUND, !keep)
+    }
 
     /** Set while a queue runs or a status shows, so both go on with the screen off or another app in front. */
     fun keepPageRunning(keeper: PageKeeper, on: Boolean) = keepers.set(keeper, on)
@@ -199,7 +213,13 @@ class DiscordSession(private val app: Context, private val accounts: AccountStor
     /** Called once per activity with an empty layout behind the app. Closed pages wait there, still in a window. */
     fun useParking(parking: FrameLayout) {
         this.parking = parking
-        _page.value?.takeIf { it.parent == null }?.let(::park)
+        val existing = _page.value
+        if (existing != null) {
+            if (existing.parent == null) park(existing)
+            (existing as? DiscordWebView)?.let { applyKeepRunning(it, keepers.any) }
+        } else if (keepers.any && active.signedIn) {
+            open()
+        }
     }
 
     fun dropParking(parking: FrameLayout) {
@@ -235,13 +255,27 @@ class DiscordSession(private val app: Context, private val accounts: AccountStor
     override suspend fun watch(id: String, timestamp: Int) = request("watch", id, "{timestamp:$timestamp}")
 
     override suspend fun beat(id: String, terminal: Boolean): PageMessage.Reply {
-        val view = _page.value
-        val previous = view?.settings?.userAgentString
-        view?.settings?.userAgentString = DISCORD_APP_AGENT
-        return try {
-            request("beat", id, "{terminal:$terminal}")
+        val originView = _page.value ?: return PageMessage.Reply(0, 0)
+        val originEpoch = pageEpoch
+        withTimeoutOrNull(REQUEST_MS) {
+            while (_page.value === originView && pageEpoch == originEpoch && !askOn(originView, "!!window.__nonquestEngine")) delay(READY_POLL_MS)
+        } ?: return PageMessage.Reply(0, 0)
+        if (_page.value !== originView || pageEpoch != originEpoch) return PageMessage.Reply(0, 0)
+        var shouldSync = false
+        try {
+            return beatLock.withLock {
+                if (_page.value !== originView || pageEpoch != originEpoch) return@withLock PageMessage.Reply(0, 0)
+                originView.settings.userAgentString = DISCORD_APP_AGENT
+                try {
+                    request("beat", id, "{terminal:$terminal}", originView, originEpoch)
+                } finally {
+                    if (_page.value === originView) originView.settings.userAgentString = browserAgent
+                    shouldSync = syncAfterBeat
+                    syncAfterBeat = false
+                }
+            }
         } finally {
-            view?.settings?.userAgentString = previous ?: browserAgent
+            if (shouldSync) runEngine()
         }
     }
 
@@ -254,23 +288,26 @@ class DiscordSession(private val app: Context, private val accounts: AccountStor
     fun limitEnrolling(until: Long) = _state.update { it.copy(enrollBlockedUntil = maxOf(it.enrollBlockedUntil, until)) }
 
     /** The page may be loading, so a request waits until the engine takes it. Status 0 means nothing answered. */
-    private suspend fun request(name: String, id: String, args: String = "{}"): PageMessage.Reply {
+    private suspend fun request(name: String, id: String, args: String = "{}", originView: WebView? = _page.value, originEpoch: Int = pageEpoch): PageMessage.Reply {
         require(id.all(Char::isDigit))
+        val targetView = originView ?: return PageMessage.Reply(0, 0)
         val number = ++requestCount
         val answer = CompletableDeferred<PageMessage.Reply>()
         pending[number] = answer
         try {
             return withTimeoutOrNull(REQUEST_MS) {
-                while (!ask("window.__nonquestEngine?.call($number,'$name','$id',$args)")) delay(READY_POLL_MS)
-                answer.await()
+                while (_page.value === targetView && pageEpoch == originEpoch && !askOn(targetView, "window.__nonquestEngine?.call($number,'$name','$id',$args)")) delay(READY_POLL_MS)
+                if (_page.value !== targetView || pageEpoch != originEpoch) PageMessage.Reply(number, 0) else answer.await()
             } ?: PageMessage.Reply(number, 0)
         } finally {
             pending.remove(number)
         }
     }
 
-    private suspend fun ask(script: String): Boolean {
-        val view = _page.value?.takeIf { isDiscordPage(it.url) } ?: return false
+    private suspend fun ask(script: String): Boolean = askOn(_page.value, script)
+
+    private suspend fun askOn(target: WebView?, script: String): Boolean {
+        val view = target?.takeIf { _page.value === it && isDiscordPage(it.url) } ?: return false
         return suspendCancellableCoroutine { waiting ->
             view.evaluateJavascript(script) { if (waiting.isActive) waiting.resume(it == "true") }
         }
@@ -338,10 +375,24 @@ class DiscordSession(private val app: Context, private val accounts: AccountStor
         accounts.change { copy(pendingDelete = pendingDelete - gone.toSet()) }
     }
 
+    private fun failPending() {
+        pending.entries.toList().forEach { (id, deferred) -> deferred.complete(PageMessage.Reply(id, 0)) }
+        pending.clear()
+    }
+
+    private fun failPendingOAuth() {
+        pendingOAuth.entries.toList().forEach { (id, deferred) -> deferred.complete(PageMessage.OAuth(id, ok = false, status = 0, message = "Discord page closed.")) }
+        pendingOAuth.clear()
+        oauthOrigins.clear()
+    }
+
     private fun closePage() {
+        pageEpoch++
         endClaim()
         tokenSignIn.cancel()
         _tokenRefused.value = false
+        failPending()
+        failPendingOAuth()
         _page.value?.run {
             stopLoading()
             (parent as? ViewGroup)?.removeView(this)
@@ -351,15 +402,64 @@ class DiscordSession(private val app: Context, private val accounts: AccountStor
         _loading.value = false
     }
 
-    private fun runEngine() = runOnDiscord(engine)
+    private fun runEngine() {
+        if (beatLock.isLocked) {
+            syncAfterBeat = true
+            return
+        }
+        runOnDiscord(engine)
+    }
 
     private fun runOnDiscord(script: String) {
         _page.value?.takeIf { isDiscordPage(it.url) }?.evaluateJavascript(script, null)
     }
 
+    override suspend fun oauthSnapshot(appId: String): PageMessage.OAuth {
+        val originView = _page.value ?: return PageMessage.OAuth(0, ok = false, status = 0, message = "Discord page is not open.")
+        val origin = pageEpoch to active.id
+        val reply = requestOAuth("oauthSnapshot", appId, "'$appId'", originView, origin.first)
+        if (reply.ok && pageEpoch == origin.first && active.id == origin.second) oauthOrigins[appId] = origin
+        return reply
+    }
+
+    override suspend fun oauthStart(appId: String): PageMessage.OAuth {
+        val origin = oauthOrigins[appId] ?: return PageMessage.OAuth(0, ok = false, status = 0, message = "Could not read existing authorizations.")
+        if (pageEpoch != origin.first || active.id != origin.second) return PageMessage.OAuth(0, ok = false, status = 0, message = "Discord account changed.")
+        val originView = _page.value ?: return PageMessage.OAuth(0, ok = false, status = 0, message = "Discord page is not open.")
+        return requestOAuth("oauthStart", appId, "'$appId'", originView, origin.first)
+    }
+
+    override suspend fun oauthRevoke(appId: String, keepIds: Set<String>): PageMessage.OAuth {
+        val origin = oauthOrigins.remove(appId) ?: return PageMessage.OAuth(0, ok = false, status = 0, message = "Revoke this app manually in Discord Settings > Authorized Apps.")
+        if (pageEpoch != origin.first || active.id != origin.second) return PageMessage.OAuth(0, ok = false, status = 0, message = "Revoke this app manually in Discord Settings > Authorized Apps.")
+        val originView = _page.value ?: return PageMessage.OAuth(0, ok = false, status = 0, message = "Revoke this app manually in Discord Settings > Authorized Apps.")
+        val cleanKeep = keepIds.filter { it.matches(Regex("^\\d{1,32}$")) }
+        val encoded = Json.encodeToString(cleanKeep)
+        return requestOAuth("oauthRevoke", appId, "'$appId',$encoded", originView, origin.first)
+    }
+
+    private suspend fun requestOAuth(method: String, appId: String, args: String, originView: WebView, originEpoch: Int): PageMessage.OAuth {
+        require(appId.matches(Regex("^\\d{17,20}$")))
+        val number = ++requestCount
+        val answer = CompletableDeferred<PageMessage.OAuth>()
+        pendingOAuth[number] = answer
+        try {
+            return withTimeoutOrNull(REQUEST_MS) {
+                while (_page.value === originView && pageEpoch == originEpoch && !askOn(originView, "window.__nonquestEngine?.$method($number,$args)")) delay(READY_POLL_MS)
+                if (_page.value !== originView || pageEpoch != originEpoch) PageMessage.OAuth(number, ok = false, status = 0, message = "Discord account changed.") else answer.await()
+            } ?: PageMessage.OAuth(number, ok = false, status = 0, message = "Discord did not answer in time.")
+        } finally {
+            pendingOAuth.remove(number)
+        }
+    }
+
     private fun receive(message: PageMessage) {
         if (message is PageMessage.Reply) {
             pending[message.request]?.complete(message)
+            return
+        }
+        if (message is PageMessage.OAuth) {
+            pendingOAuth[message.request]?.complete(message)
             return
         }
         if (message == PageMessage.OpenPanel) {
@@ -411,7 +511,7 @@ class DiscordSession(private val app: Context, private val accounts: AccountStor
     private fun createPage(): WebView {
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
         return DiscordWebView(MutableContextWrapper(app)).apply {
-            keepRunning = keepers.any
+            applyKeepRunning(this, keepers.any)
             layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             val cookies = if (supportsProfiles) {
                 WebViewCompat.setProfile(this, active.id)
@@ -456,6 +556,8 @@ class DiscordSession(private val app: Context, private val accounts: AccountStor
 
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
             _loading.value = true
+            failPending()
+            failPendingOAuth()
             // Reloading during a claim brings the page back without the mark.
             _claiming.update { it?.copy(step = ClaimStep.FINDING) }
         }
@@ -482,7 +584,7 @@ class DiscordSession(private val app: Context, private val accounts: AccountStor
             runOnDiscord(layout)
             (questToShow ?: _claiming.value?.id)?.let { runOnDiscord("window.__nonquestLayout?.showQuest('$it')") }
             questToShow = null
-            runEngine()
+            runOnDiscord(engine)
             _pageLoads.update { it + 1 }
         }
 

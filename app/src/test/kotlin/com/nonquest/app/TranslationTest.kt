@@ -34,10 +34,11 @@ class TranslationTest {
         AppLanguage.current = AppLanguage.INDONESIAN
         assertEquals("5 dari 9", tr("%s of %s", 5, 9))
         assertEquals("Not in the list", tr("Not in the list"))
+        assertEquals("6.900 Orbs", Quest("1", "A", orbs = 6900).title())
     }
 
     @Test
-    fun namesRewardsTheWayQuestkuDoes() {
+    fun formatsRewardTitlesAndNitroBonus() {
         val orbs = Quest("1", "A", orbs = 1200, premiumOrbs = 1440)
         assertEquals("1,200 Orbs", orbs.title(nitro = false))
         assertEquals("1,440 Orbs", orbs.title(nitro = true))

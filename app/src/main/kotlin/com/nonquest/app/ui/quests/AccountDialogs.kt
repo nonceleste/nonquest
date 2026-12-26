@@ -13,7 +13,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.HelpOutline
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -34,10 +33,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -51,6 +48,7 @@ import com.nonquest.app.discord.cleanToken
 import com.nonquest.app.discord.isLockedToken
 import com.nonquest.app.i18n.tr
 import com.nonquest.app.ui.common.ActionButton
+import com.nonquest.app.ui.common.CopyCode
 import com.nonquest.app.ui.common.Motion
 
 @Composable
@@ -125,8 +123,6 @@ private fun TokenField(label: String, hint: String?, value: String, onChange: (S
     val wrong = value.isNotBlank() && cleanToken(value) == null
     var shown by remember { mutableStateOf(false) }
     var guide by remember { mutableStateOf(false) }
-    var copied by remember { mutableStateOf(false) }
-    val clipboard = LocalClipboardManager.current
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedTextField(
             value, { onChange(it.take(MAX_TOKEN_CHARS)) }, Modifier.fillMaxWidth(), label = { Text(label) }, singleLine = true, isError = wrong, shape = RoundedCornerShape(12.dp),
@@ -134,9 +130,9 @@ private fun TokenField(label: String, hint: String?, value: String, onChange: (S
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
             trailingIcon = { IconButton({ shown = !shown }) { Icon(if (shown) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, contentDescription = if (shown) tr("Hide the token") else tr("Show the token")) } }
         )
-        (if (isLockedToken(value)) tr("This is the locked form from Discord\u2019s computer app. It does not work on other devices.") else if (wrong) tr("This is not a Discord token.") else hint)?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+        (if (isLockedToken(value)) tr("This token only works on the computer it comes from.") else if (wrong) tr("This is not a Discord token.") else hint)?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         Text(
-            tr("A token opens the whole account. Use only your own and never share it. nonquest hands it to Discord\u2019s page and does not store it."),
+            tr("A token gives full access to your account. Never share it. nonquest does not store it."),
             style = MaterialTheme.typography.bodySmall
         )
         TextButton({ guide = !guide }) {
@@ -152,18 +148,10 @@ private fun TokenField(label: String, hint: String?, value: String, onChange: (S
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
-                    tr("On a PC or laptop, open discord.com in a browser and sign in. Press F12 (or Ctrl+Shift+I), open Console, type allow pasting if asked, and run the command below to copy your token."),
+                    tr("On a computer, sign in at discord.com. Press F12, open Console, then paste and run the command below. If asked, type allow pasting first."),
                     style = MaterialTheme.typography.bodySmall
                 )
-                val snippet = tokenConsoleSnippet()
-                Text(
-                    snippet,
-                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                ActionButton({ clipboard.setText(AnnotatedString(snippet)); copied = true }, primary = false, icon = Icons.Outlined.ContentCopy) {
-                    Text(if (copied) tr("Copied") else tr("Copy"))
-                }
+                CopyCode(tokenConsoleSnippet())
                 Text(
                     tr("Or open Network in F12, pick an api request, and copy the authorization header."),
                     style = MaterialTheme.typography.bodySmall

@@ -4,7 +4,8 @@
     <color name="notif_timer_calm">#12131a</color>
     <color name="notif_done">#16a34a</color>
     <color name="notif_failed">#dc2626</color>
-    <string name="app_name">nonquest</string>
+    <string name="app_name" translatable="false">nonquest</string>
+    <string name="music_access">nonquest: music for the Discord status</string>
     <style name="Theme.Nonquest" parent="android:Theme.Material.NoActionBar" />
     <style name="Theme.Nonquest.Starting" parent="Theme.SplashScreen">
         <item name="windowSplashScreenBackground">@color/brand</item>

@@ -60,6 +60,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -69,9 +70,11 @@ import androidx.compose.ui.unit.dp
 import androidx.core.graphics.toColorInt
 import coil.compose.AsyncImage
 import com.nonquest.app.accounts.Account
+import com.nonquest.app.discord.DiscordApp
 import com.nonquest.app.discord.SessionPhase
 import com.nonquest.app.discord.SessionState
 import com.nonquest.app.i18n.tr
+import com.nonquest.app.quests.ClaimPlace
 import com.nonquest.app.quests.Quest
 import com.nonquest.app.quests.title
 import com.nonquest.app.status.StatusDesk
@@ -95,7 +98,8 @@ class AccountActions(
     val onRefresh: () -> Unit,
     val onRename: (Account) -> Unit,
     val onSignOut: () -> Unit,
-    val onDelete: (Account) -> Unit
+    val onDelete: (Account) -> Unit,
+    val onClaimPlace: (ClaimPlace?) -> Unit
 )
 
 private enum class Shelf(val label: String) {
@@ -121,6 +125,9 @@ fun ProfilePage(account: Account, state: SessionState, view: QuestView, status: 
         delay(450)
         guide.showOnce(GuideTour("profile", listOf(guide.step(GuideTarget.QUEST, tr("Your quests"), tr("Tap a picture to see that quest and start it.")))))
     }
+    val context = LocalContext.current
+    // Without the Discord app there is only one place, so there is nothing to choose.
+    val discordInstalled = remember { DiscordApp.isInstalled(context) }
     val list = rememberLazyListState()
     Box(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = barSpace() + if (view.current == null) 0.dp else 84.dp)) {
@@ -138,13 +145,14 @@ fun ProfilePage(account: Account, state: SessionState, view: QuestView, status: 
             item(key = "state") { Trouble(state, actions.onRefresh) }
             if (loaded) {
                 item(key = "shelves") { Shelves(shelf, { kind -> quests.count(kind::holds) }) { shelf = it } }
+                if (shelf == Shelf.READY && discordInstalled) item(key = "claimPlace") { ClaimPlaceRow(account, actions.onClaimPlace, Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp)) }
                 if (shown.isEmpty()) item(key = "empty") {
                     Text(
                         when {
                             quests.isEmpty() -> tr("Discord has no quests for this account right now.")
-                            shelf == Shelf.READY -> tr("No reward waits for you right now.")
+                            shelf == Shelf.READY -> tr("No rewards to claim right now.")
                             shelf == Shelf.REWARDS -> tr("Rewards you claimed show here.")
-                            else -> tr("Every quest is done.")
+                            else -> tr("All quests are done.")
                         },
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 36.dp)
@@ -154,7 +162,7 @@ fun ProfilePage(account: Account, state: SessionState, view: QuestView, status: 
                     QuestBanner(quest, view, Modifier.animateItem().padding(start = 16.dp, end = 16.dp, top = 12.dp).then(if (quest === shown.first()) Modifier.guideTarget(GuideTarget.QUEST) else Modifier)) { onOpenQuests(quest) }
                 } else items(shown.chunked(2), key = { row -> "tiles-${row.first().id}" }) { row ->
                     Row(Modifier.animateItem().padding(start = 16.dp, end = 16.dp, top = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        row.forEach { quest -> RewardTile(quest, account, Modifier.weight(1f).pressClickable { onOpenQuests(quest) }.clip(RoundedCornerShape(14.dp))) }
+                        row.forEach { quest -> RewardTile(quest, account, state.nitro, Modifier.weight(1f).pressClickable { onOpenQuests(quest) }.clip(RoundedCornerShape(14.dp))) }
                         if (row.size == 1) Spacer(Modifier.weight(1f))
                     }
                 }
@@ -285,17 +293,21 @@ private val RewardShade = Color(0xFF242429)
 
 /** A finished quest shows what it gave, like the Rewards tab of Discord. */
 @Composable
-private fun RewardTile(quest: Quest, account: Account, modifier: Modifier) = BoxWithConstraints(modifier.aspectRatio(1f).background(RewardShade)) {
+private fun RewardTile(quest: Quest, account: Account, nitro: Boolean, modifier: Modifier) = BoxWithConstraints(modifier.aspectRatio(1f).background(RewardShade)) {
     val face = maxWidth * 0.38f
-    val plate = maxHeight * 0.3f
+    val plate = maxHeight * 0.4f
     if (quest.decoration.isBlank()) {
         RewardArt(quest, Modifier.fillMaxWidth().height(maxHeight - plate))
     } else {
         // Discord blurs the reward behind itself. A tiny copy drawn large looks the same on every Android version.
         AsyncImage(quest.rewardImage.replace("width=240&height=240", "width=16&height=16"), contentDescription = null, contentScale = ContentScale.Crop, alpha = 0.55f, modifier = Modifier.fillMaxSize())
-        ProfileFace(account.copy(decoration = quest.decoration), face, dot = null, moves = false, Modifier.align(BiasAlignment(0f, -0.3f)))
+        ProfileFace(account.copy(decoration = quest.decoration), face, dot = null, moves = false, Modifier.align(BiasAlignment(0f, -0.45f)))
     }
-    Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(plate).background(RewardShade), contentAlignment = Alignment.Center) {
-        GameLogo(quest, Modifier.height(plate * 0.62f).fillMaxWidth(0.7f), Alignment.Center)
+    Column(
+        Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(plate).background(RewardShade).padding(horizontal = 8.dp, vertical = 5.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)
+    ) {
+        Box(Modifier.weight(1f, fill = false), contentAlignment = Alignment.Center) { GameLogo(quest, Modifier.height(plate * 0.45f).fillMaxWidth(0.7f), Alignment.Center) }
+        Text(quest.title(nitro), color = Color.White, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

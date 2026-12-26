@@ -61,6 +61,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nonquest.app.AppPrefs
+import com.nonquest.app.accounts.AccountStore
 import com.nonquest.app.discord.DiscordApp
 import com.nonquest.app.discord.SessionState
 import com.nonquest.app.i18n.tr
@@ -99,6 +100,9 @@ class QuestView(
     val sort: QuestSort,
     val filter: QuestFilter,
     val desk: QuestDesk,
+    /** How fast videos run, and how the user changes it. */
+    val speed: Int,
+    val onSpeed: (Int) -> Unit,
     val onStarted: () -> Unit,
     onOpen: (Quest) -> Unit,
     onClaim: (Quest) -> Unit,
@@ -111,11 +115,14 @@ class QuestView(
     val unjoined: List<Quest> = if (queue.isOpen) queue.unjoined(state.quests) else emptyList()
     val joining: Boolean = queue.isJoining(state.quests, state.enrollBlockedUntil > System.currentTimeMillis())
     /** How many joined quests run or wait for their turn. */
-    val runnable: Int = if (queue.isOpen) queue.waiting.size - unjoined.size + (if (queue.running != null) 1 else 0) else 0
+    val runnable: Int = queue.runnableCount(state.quests)
     /** Whether the quests that still have to be joined say more than the running part of the queue. */
     val joinsFirst: Boolean = unjoined.isNotEmpty() && (current == null || joining)
     private val currentItem = queue.items.find { it.id == current?.id }
     val currentValue: Double = maxOf(currentItem?.value ?: 0.0, current?.progress ?: 0.0)
+    val currentLeft: Double = current?.timeLeft(currentItem?.takeIf { it.status == ItemStatus.RUNNING }?.speed ?: speed, currentValue) ?: 0.0
+    val slowed: Boolean = currentItem?.let { it.status == ItemStatus.RUNNING && it.slowed } == true && speed > 1
+    val videos: Int = if (queue.isOpen) (queue.inOrder(state.quests) + listOfNotNull(current)).distinctBy { it.id }.count { it.isVideo } else 0
     /** How far the current quest is, or null when the queue is empty. */
     val runningShare: Float? = current?.takeIf { it.target > 0 }?.let { (currentValue / it.target).toFloat() }
     fun shareOf(quest: Quest): Float = if (quest.id == current?.id) runningShare ?: 0f else 0f
@@ -124,35 +131,36 @@ class QuestView(
 
 /** [onOpen] shows a quest on Discord's page inside nonquest. The first claim asks whether to use that page or the Discord app. */
 @Composable
-fun rememberQuestView(state: SessionState, desk: QuestDesk, prefs: AppPrefs, onStarted: () -> Unit, onOpen: (Quest) -> Unit): QuestView {
+fun rememberQuestView(state: SessionState, desk: QuestDesk, prefs: AppPrefs, store: AccountStore, onStarted: () -> Unit, onOpen: (Quest) -> Unit): QuestView {
     val context = LocalContext.current
     val queue by desk.queue.state.collectAsStateWithLifecycle()
     val selected by desk.selected.collectAsStateWithLifecycle()
     val sort by desk.sort.collectAsStateWithLifecycle()
     val filter by desk.filter.collectAsStateWithLifecycle()
-    val chosen by prefs.claimPlace.collectAsStateWithLifecycle()
+    val accounts by store.accounts.collectAsStateWithLifecycle()
+    val speed by prefs.videoSpeed.collectAsStateWithLifecycle()
     var asking by remember { mutableStateOf<Quest?>(null) }
     fun claim(quest: Quest, place: ClaimPlace) {
         if (place == ClaimPlace.HERE || !DiscordApp.openQuest(context, quest.id)) onOpen(quest)
     }
     asking?.let { quest ->
-        ClaimPlaceDialog(state.userName, onPick = { asking = null; prefs.setClaimPlace(it); claim(quest, it) }, onDismiss = { asking = null })
+        ClaimPlaceDialog(state.userName, onPick = { asking = null; store.setClaimPlace(it); claim(quest, it) }, onDismiss = { asking = null })
     }
     var explained by remember { mutableStateOf<Quest?>(null) }
     explained?.let { quest ->
         ElsewhereDialog(quest, onOpen = { explained = null; onOpen(quest) }, onDismiss = { explained = null })
     }
     return QuestView(
-        state, queue, selected, sort, filter, desk, onStarted, onOpen,
+        state, queue, selected, sort, filter, desk, speed, prefs::setVideoSpeed, onStarted, onOpen,
         onClaim = { quest ->
-            val place = claimPlace(chosen, DiscordApp.isInstalled(context))
+            val place = claimPlace(accounts.active.claimPlace, DiscordApp.isInstalled(context))
             if (place == null) asking = quest else claim(quest, place)
         },
         onExplain = { explained = it }
     )
 }
 
-/** Asked once, at the first claim. The answer is kept and can be changed under More, Quests. */
+/** Asked once, at the first claim. The answer is kept for this profile and can be changed in its Claim tab. */
 @Composable
 private fun ClaimPlaceDialog(userName: String, onPick: (ClaimPlace) -> Unit, onDismiss: () -> Unit) = AlertDialog(
     onDismissRequest = onDismiss,
@@ -163,7 +171,7 @@ private fun ClaimPlaceDialog(userName: String, onPick: (ClaimPlace) -> Unit, onD
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             PlaceOption(Icons.Outlined.Language, tr("In nonquest"), tr("Discord\u2019s page opens here at the quest, and nonquest leads you to the next reward.")) { onPick(ClaimPlace.HERE) }
             PlaceOption(Icons.Outlined.PhoneAndroid, tr("In the Discord app"), tr("Sign in there as %s too, or the reward will not show.", userName)) { onPick(ClaimPlace.APP) }
-            Text(tr("nonquest remembers this. You can change it under More, Quests."), style = MaterialTheme.typography.bodySmall)
+            Text(tr("nonquest remembers this for this profile. You can change it in its Claim tab."), style = MaterialTheme.typography.bodySmall)
         }
     },
     confirmButton = {},
@@ -171,12 +179,16 @@ private fun ClaimPlaceDialog(userName: String, onPick: (ClaimPlace) -> Unit, onD
 )
 
 @Composable
-private fun PlaceOption(icon: ImageVector, title: String, detail: String, onClick: () -> Unit) = Row(
+internal fun PlaceOption(icon: ImageVector, title: String, detail: String, onClick: () -> Unit) =
+    PlaceOption(title, detail, onClick) { Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.secondary) }
+
+@Composable
+internal fun PlaceOption(title: String, detail: String, onClick: () -> Unit, art: @Composable () -> Unit) = Row(
     Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest).clickable(role = Role.Button, onClick = onClick).padding(16.dp),
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(14.dp)
 ) {
-    Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+    art()
     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
         Text(detail, style = MaterialTheme.typography.bodyMedium)
@@ -192,8 +204,8 @@ private fun ElsewhereDialog(quest: Quest, onOpen: () -> Unit, onDismiss: () -> U
     title = { Text(if (quest.needsConsole) tr("This quest needs a console") else tr("This quest needs the game")) },
     text = {
         Text(
-            if (quest.needsConsole) tr("Discord counts this only from an Xbox or PlayStation linked to your Discord account, so a phone cannot run it. You can join it here. The progress shows here too.")
-            else tr("Discord counts this only from inside the game, so a phone cannot run it. You can join it here. The progress shows here too.")
+            if (quest.needsConsole) tr("Discord only counts this on an Xbox or PlayStation linked to your account. You can join and follow the progress here.")
+            else tr("Discord only counts this inside the game. You can join and follow the progress here.")
         )
     },
     confirmButton = { ActionButton(onOpen, primary = true, icon = discordIcon()) { Text(if (quest.enrolled) tr("Open on Discord") else tr("Join on Discord")) } },
@@ -250,7 +262,7 @@ fun StartBar(view: QuestView, modifier: Modifier = Modifier) {
             Column(Modifier.weight(1f).padding(start = 10.dp)) {
                 Text(tr("%s selected", last.size), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1)
                 Text(
-                    listOfNotNull(if (orbs > 0) tr("%s Orbs", formatCount(orbs)) else null, durationLabel(last.sumOf { it.secondsLeft })).joinToString(", "),
+                    listOfNotNull(if (orbs > 0) tr("%s Orbs", formatCount(orbs)) else null, durationLabel(last.sumOf { it.timeLeft(view.speed) })).joinToString(", "),
                     style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
             }
@@ -295,14 +307,14 @@ fun QueueCard(view: QuestView, modifier: Modifier = Modifier) {
     if (stopping) {
         ConfirmDialog(
             title = tr("Stop the queue?"),
-            detail = tr("This empties the queue, %s left. What Discord already counted stays. To go on later, use Pause.", left),
+            detail = tr("This removes %s quests from the queue. Progress is kept. To continue later, use Pause.", left),
             confirm = tr("Stop"),
             onConfirm = { stopping = false; view.desk.queue.stop() },
             onDismiss = { stopping = false },
             danger = true
         )
     }
-    val time = tr("%s of %s, %s left", elapsedLabel(view.currentValue), durationLabel(quest.target), durationLabel((quest.target - view.currentValue).coerceAtLeast(0.0)))
+    val time = tr("%s of %s, %s left", elapsedLabel(view.currentValue), durationLabel(quest.target), durationLabel(view.currentLeft))
     val line = if (view.joining) tr("Starts when the other quests are joined.") else listOfNotNull(if (running) time else "${tr("Paused")}. $time", queue.notice?.let { tr(it) }).joinToString("\n")
     QuestCardFrame(quest, view.state.nitro, view.runningShare ?: 0f, line, modifier, coverHeight = 150.dp, onOpen = { view.actions.onOpen(quest) }) {
         MainAction(if (running) tr("Pause") else tr("Resume"), if (running) Icons.Rounded.Pause else Icons.Rounded.PlayArrow) { if (running) view.desk.queue.pause() else view.desk.queue.resume() }
@@ -322,7 +334,7 @@ fun NextRow(quest: Quest, view: QuestView, modifier: Modifier = Modifier) {
                 RewardTitle(quest, view.state.nitro, orb = true)
                 Text(quest.subtitle(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
-                    if (quest.enrolled) "${tr("In the queue")}, ${tr("%s left", durationLabel(quest.secondsLeft))}" else if (view.queue.joining?.id == quest.id) tr("Joining") else "${tr("Not joined")}, ${durationLabel(quest.secondsLeft)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                    if (quest.enrolled) "${tr("In the queue")}, ${tr("%s left", durationLabel(quest.timeLeft(view.speed)))}" else if (view.queue.joining?.id == quest.id) tr("Joining") else "${tr("Not joined")}, ${durationLabel(quest.timeLeft(view.speed))}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
             }
             Box {
                 IconButton({ menu = true }) { Icon(Icons.Rounded.MoreVert, contentDescription = tr("Options for %s", quest.subtitle()), tint = MaterialTheme.colorScheme.onSurfaceVariant) }

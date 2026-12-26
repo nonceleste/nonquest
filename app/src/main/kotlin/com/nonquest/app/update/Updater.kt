@@ -59,7 +59,7 @@ class Updater(private val app: Context, private val prefs: AppPrefs, private val
                 release = newer,
                 file = if (sameRelease) it.file else null,
                 upToDate = release != null && newer == null,
-                notice = if (release == null && !quiet) tr("The first release is not out yet.") else null
+                notice = if (release == null && !quiet) tr("No release available yet.") else null
             )
         }
     }

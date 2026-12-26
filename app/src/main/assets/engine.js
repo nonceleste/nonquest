@@ -76,6 +76,18 @@ function bestProgress(tasks, task, done) {
   return Math.round(Math.max(0, ...shares) * target * 100) / 100;
 }
 
+function taskApplication(config, task) {
+  const sources = [config?.task_config_v2?.tasks, config?.task_config?.tasks];
+  for (const map of sources) {
+    if (map?.[task]?.applications?.[0]?.id) return String(map[task].applications[0].id);
+  }
+  for (const map of sources) {
+    const found = Object.values(map || {}).find((entry) => entry?.applications?.[0]?.id)?.applications[0].id;
+    if (found) return String(found);
+  }
+  return String(config?.application?.id || '');
+}
+
 function videoId(config) {
   const url = questTasks(config)[mainTask(config)]?.assets?.video?.url || config?.assets?.video?.url;
   return typeof url === 'string' ? url.match(/\/(\d+)_/)?.[1] : undefined;
@@ -99,6 +111,7 @@ function normalizeQuest(raw) {
     logo: imageUrl(id, config.assets, LOGO_KEYS, 'quality=lossless&width=480'),
     publisher: text(config.messages?.game_publisher, 60),
     task,
+    appId: taskApplication(config, task),
     target: positive(tasks[task]?.target),
     progress: bestProgress(tasks, task, status.progress),
     startsAt: Date.parse(config.starts_at) || 0,
@@ -157,27 +170,39 @@ function normalizeQuests(body) {
 
   // Any channel of the account names the stream of an activity. Voice channels of a server come first.
   function activityCall() {
+    let fallbackDm = '';
     for (const modules of loadedModules()) {
       for (const module of modules) {
         try {
           for (const value of moduleValues(module)) {
-            const guild = Object.values(value.getAllGuilds?.() || {}).find((entry) => entry?.VOCAL?.[0]?.channel);
-            const id = guild ? guild.VOCAL[0].channel.id : value.getSortedPrivateChannels?.()[0]?.id;
-            if (/^\d+$/.test(id)) return guild ? `guild:${guild.id}:${id}` : `call:${id}`;
+            for (const entry of Object.values(value.getAllGuilds?.() || {})) {
+              const channel = /^\d+$/.test(entry?.id) && Array.isArray(entry?.VOCAL)
+                ? entry.VOCAL.find((item) => /^\d+$/.test(item?.channel?.id))?.channel
+                : null;
+              if (channel) return `guild:${entry.id}:${channel.id}`;
+            }
+            if (!fallbackDm) {
+              const dm = value.getSortedPrivateChannels?.()?.find((entry) => /^\d+$/.test(entry?.id))?.id
+                || value.getDMChannelIds?.()?.find((entry) => /^\d+$/.test(entry))
+                || Object.values(value.getPrivateChannels?.() || {}).find((entry) => /^\d+$/.test(entry?.id))?.id;
+              if (dm) fallbackDm = `call:${dm}`;
+            }
           }
         } catch {}
       }
     }
-    return '';
+    return fallbackDm;
   }
 
   const gameProcess = (id) => processes.get(id) ?? processes.set(id, 1000 + Math.floor(Math.random() * 30000)).get(id);
 
   function heartbeatTarget(id, quest) {
-    const tasks = Object.values((quest.config.task_config_v2 || quest.config.task_config)?.tasks || {});
-    const application = String(tasks.find((task) => task?.applications?.[0]?.id)?.applications[0].id || quest.config.application?.id || '');
-    const call = /^(PLAY|STREAM)_ON_/.test(mainTask(quest.config)) ? `call:${gameProcess(id)}` : activityCall();
-    return application && call && { stream_key: `${call}:${discord.users.getCurrentUser().id}`, application_id: application };
+    const task = mainTask(quest.config);
+    const application = taskApplication(quest.config, task);
+    if (!application) return { error: 'This quest has no game ID.' };
+    const call = /^(PLAY|STREAM)_ON_/.test(task) ? `call:${gameProcess(id)}` : activityCall();
+    if (!call) return { error: 'This quest needs a voice channel or a direct message on your account.' };
+    return { stream_key: `${call}:${discord.users.getCurrentUser().id}`, application_id: application };
   }
 
   function findIn(modules) {
@@ -307,18 +332,18 @@ function normalizeQuests(body) {
     }),
     beat: (id, { terminal }, quest) => {
       const target = heartbeatTarget(id, quest);
-      return target ? { path: 'heartbeat', body: { ...target, terminal: !!terminal } } : null;
+      return target.error ? target : { path: 'heartbeat', body: { ...target, terminal: !!terminal } };
     }
   };
 
   const sealed = (quest) => quest.traffic_metadata_sealed || quest.config?.traffic_metadata_sealed || null;
 
   function readReply(config, status, body) {
-    const user = body?.user_status || body || {};
+    const user = body?.user_status || body?.userStatus || body || {};
     return {
       status: Number(status) || 0,
-      value: bestProgress(questTasks(config), mainTask(config), user.progress),
-      completed: !!user.completed_at,
+      value: bestProgress(questTasks(config), mainTask(config), user.progress || body?.progress),
+      completed: !!(user.completed_at || user.completedAt || body?.completed_at || body?.completedAt),
       retryAfter: Math.ceil(Number(body?.retry_after) || 0),
       captcha: !!body?.captcha_key,
       message: text(body?.message, 200)
@@ -332,12 +357,12 @@ function normalizeQuests(body) {
     if (!discord?.users.getCurrentUser() || !quest || !make) return false;
     const answer = (status, payload) => send({ type: 'reply', request, ...readReply(quest.config, status, payload) });
     const made = make(id, args, quest);
-    if (!made) {
-      answer(404, { message: 'This quest needs a voice channel or a direct message on your account.' });
+    if (!made || made.error) {
+      answer(404, { message: made?.error || 'This quest needs a voice channel or a direct message on your account.' });
       return true;
     }
     const { path, body } = made;
-    discord.api.post({ url: `/quests/${id}/${path}`, body }).then(
+    answerInTime(discord.api.post({ url: `/quests/${id}/${path}`, body })).then(
       (response) => answer(response?.status ?? 200, response?.body),
       (error) => answer(error?.status, error?.body)
     );
@@ -346,8 +371,10 @@ function normalizeQuests(body) {
 
   const STATUS_TYPES = [0, 2, 3, 5];
   const STATUS_SOCKET = 'nonquest';
+  const MAX_STATUS_IMAGES = 50;
   const statusImages = new Map();
   let shownStatus = null;
+  let applyRun = 0;
   let watchedDispatcher = null;
 
   // Every store of Discord's page holds the dispatcher that its own activities go through.
@@ -398,12 +425,15 @@ function normalizeQuests(body) {
     const { body } = await answerInTime(discord.api.post({ url: `/applications/${applicationId}/external-assets`, body: { urls: [url] } }));
     const path = body?.[0]?.external_asset_path;
     if (typeof path !== 'string' || !path) throw new Error('no picture');
+    if (statusImages.size >= MAX_STATUS_IMAGES) statusImages.delete(statusImages.keys().next().value);
     statusImages.set(key, `mp:${path}`);
     return statusImages.get(key);
   }
 
   async function applyStatus() {
     const wanted = shownStatus;
+    if (!wanted) return;
+    const run = ++applyRun;
     let image = '';
     let imageRefused = false;
     if (wanted.image) {
@@ -413,15 +443,15 @@ function normalizeQuests(body) {
         imageRefused = true;
       }
     }
-    if (shownStatus !== wanted) return;
+    if (shownStatus !== wanted || run !== applyRun) return;
     try {
       await findDispatcher().dispatch({ type: 'LOCAL_ACTIVITY_UPDATE', socketId: STATUS_SOCKET, applicationId: wanted.applicationId, activity: activityOf(wanted, image) });
       // Discord leaves an activity out when its owner is invisible or turned activity sharing off.
-      const sent = findPresence()?.getLocalPresence().activities;
+      const sent = findPresence()?.getLocalPresence()?.activities;
       const state = !sent || sent.some((activity) => activity.application_id === wanted.applicationId) ? 'shown' : 'hidden';
-      if (shownStatus === wanted) send({ type: 'status', state, imageRefused });
+      if (shownStatus === wanted && run === applyRun) send({ type: 'status', state, imageRefused });
     } catch {
-      if (shownStatus === wanted) send({ type: 'status', state: 'failed', imageRefused });
+      if (shownStatus === wanted && run === applyRun) send({ type: 'status', state: 'failed', imageRefused });
     }
   }
 
@@ -429,10 +459,12 @@ function normalizeQuests(body) {
   function watchConnection(dispatcher) {
     if (watchedDispatcher === dispatcher) return;
     watchedDispatcher = dispatcher;
-    dispatcher.subscribe('CONNECTION_OPEN', () => {
+    const reapply = () => Promise.resolve().then(() => {
       if (shownStatus && shownStatus.userId !== discord.users.getCurrentUser()?.id) shownStatus = null;
       if (shownStatus) applyStatus();
     });
+    dispatcher.subscribe('CONNECTION_OPEN', reapply);
+    dispatcher.subscribe('CONNECTION_RESUMED', reapply);
   }
 
   // Null takes the status away. False means the page is not ready for it yet.
@@ -442,7 +474,8 @@ function normalizeQuests(body) {
     if (!wanted) {
       const applicationId = shownStatus?.applicationId;
       shownStatus = null;
-      if (applicationId) dispatcher.dispatch({ type: 'LOCAL_ACTIVITY_UPDATE', socketId: STATUS_SOCKET, applicationId, activity: null });
+      applyRun++;
+      if (applicationId && dispatcher) dispatcher.dispatch({ type: 'LOCAL_ACTIVITY_UPDATE', socketId: STATUS_SOCKET, applicationId, activity: null });
       return true;
     }
     if (!user) return false;
@@ -484,7 +517,125 @@ function normalizeQuests(body) {
     setTimeout(watchSignedOut, POLL_MS);
   }
 
-  window.__nonquestEngine = { sync, call, claimed, status };
+  const APP_ID = /^\d{17,20}$/;
+  const TOKEN_ROW_ID = /^\d{1,32}$/;
+  const OAUTH_SCOPE = 'identify applications.commands applications.entitlements';
+
+  function sendOAuth(request, payload) {
+    send({ type: 'oauth', request, ...payload });
+  }
+
+  function readTokens(response) {
+    const status = Number(response?.status ?? 200) || 0;
+    const body = response?.body;
+    const list = Array.isArray(body) ? body : (Array.isArray(body?.tokens) ? body.tokens : null);
+    return status >= 200 && status < 300 && list ? { ok: true, status, list } : { ok: false, status, list: null };
+  }
+
+  function extractAuthCode(locationUrl) {
+    if (typeof locationUrl !== 'string' || !locationUrl) return '';
+    try {
+      return new URL(locationUrl, 'https://discord.com').searchParams.get('code') || '';
+    } catch {
+      return '';
+    }
+  }
+
+  // Returns only existing token row IDs for appId, never any token value.
+  function oauthSnapshot(request, appId) {
+    if (!discord?.users.getCurrentUser() || !APP_ID.test(String(appId))) return false;
+    answerInTime(discord.api.get({ url: '/oauth2/tokens' })).then(
+      (response) => {
+        const parsed = readTokens(response);
+        if (!parsed.ok) {
+          sendOAuth(request, { ok: false, status: parsed.status, message: 'Could not read existing authorizations.' });
+          return;
+        }
+        const ids = parsed.list
+          .filter((entry) => String(entry?.application?.id) === String(appId) && TOKEN_ROW_ID.test(String(entry?.id)))
+          .map((entry) => String(entry.id));
+        sendOAuth(request, { ok: true, status: parsed.status, ids });
+      },
+      (error) => sendOAuth(request, { ok: false, status: Number(error?.status) || 0, message: 'Could not read existing authorizations.' })
+    );
+    return true;
+  }
+
+  // Authorizes appId and requests a proxy ticket inside the page so the Discord token never leaves it.
+  function oauthStart(request, appId) {
+    if (!discord?.users.getCurrentUser() || !APP_ID.test(String(appId))) return false;
+    const url = `/oauth2/authorize?response_type=code&client_id=${appId}&scope=${encodeURIComponent(OAUTH_SCOPE)}`;
+    const body = { permissions: '0', authorize: true, integration_type: 1, location_context: { guild_id: '10000', channel_id: '10000', channel_type: 10000 } };
+    (async () => {
+      try {
+        const auth = await answerInTime(discord.api.post({ url, body }));
+        const code = extractAuthCode(auth?.body?.location);
+        if (!code) {
+          sendOAuth(request, { ok: false, status: Number(auth?.status) || 0, message: 'No authorization code returned.' });
+          return;
+        }
+        const ticketRes = await answerInTime(discord.api.post({ url: `/applications/${appId}/proxy-tickets`, body: {} }));
+        const ticket = typeof ticketRes?.body?.ticket === 'string' ? ticketRes.body.ticket : '';
+        if (!ticket) {
+          sendOAuth(request, { ok: false, status: Number(ticketRes?.status) || 0, message: 'No proxy ticket returned.' });
+          return;
+        }
+        sendOAuth(request, { ok: true, status: 200, code, ticket });
+      } catch (error) {
+        sendOAuth(request, { ok: false, status: Number(error?.status) || 0, message: text(error?.body?.message, 200) });
+      }
+    })();
+    return true;
+  }
+
+  // Revokes every authorization created for appId after the snapshot and checks that none remain.
+  function oauthRevoke(request, appId, keepIds) {
+    if (!discord?.users.getCurrentUser() || !APP_ID.test(String(appId))) return false;
+    const keep = new Set(Array.isArray(keepIds) ? keepIds.map(String) : []);
+    (async () => {
+      let revoked = 0;
+      let failed = 0;
+      try {
+        const before = readTokens(await answerInTime(discord.api.get({ url: '/oauth2/tokens' })));
+        if (!before.ok) {
+          sendOAuth(request, { ok: false, status: before.status, revoked, remaining: -1, message: 'Revoke this app manually in Discord Settings > Authorized Apps.' });
+          return;
+        }
+        const targets = before.list.filter(
+          (entry) => String(entry?.application?.id) === String(appId) && !keep.has(String(entry?.id))
+        );
+        for (const entry of targets) {
+          if (!TOKEN_ROW_ID.test(String(entry?.id))) {
+            failed++;
+            continue;
+          }
+          try {
+            const res = await answerInTime(discord.api.del({ url: `/oauth2/tokens/${entry.id}` }));
+            const status = Number(res?.status ?? 200) || 0;
+            if (status >= 200 && status < 300) revoked++;
+            else failed++;
+          } catch {
+            failed++;
+          }
+        }
+        const after = readTokens(await answerInTime(discord.api.get({ url: '/oauth2/tokens' })));
+        if (!after.ok) {
+          sendOAuth(request, { ok: false, status: after.status, revoked, remaining: -1, message: 'Revoke this app manually in Discord Settings > Authorized Apps.' });
+          return;
+        }
+        const remaining = after.list.filter(
+          (entry) => String(entry?.application?.id) === String(appId) && !keep.has(String(entry?.id))
+        ).length;
+        const ok = failed === 0 && remaining === 0;
+        sendOAuth(request, { ok, status: after.status, revoked, remaining, message: ok ? '' : 'Revoke this app manually in Discord Settings > Authorized Apps.' });
+      } catch (error) {
+        sendOAuth(request, { ok: false, status: Number(error?.status) || 0, revoked, remaining: -1, message: 'Revoke this app manually in Discord Settings > Authorized Apps.' });
+      }
+    })();
+    return true;
+  }
+
+  window.__nonquestEngine = { sync, call, claimed, status, oauthSnapshot, oauthStart, oauthRevoke };
   watchSignedOut();
   poll();
 })();

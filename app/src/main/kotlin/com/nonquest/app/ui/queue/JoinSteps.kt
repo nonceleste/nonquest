@@ -108,7 +108,7 @@ fun JoinSteps(view: QuestView, modifier: Modifier = Modifier) {
     if (cancelling) {
         ConfirmDialog(
             title = tr("Stop joining?"),
-            detail = tr("%s leave the queue. The ones you already joined stay.", view.unjoined.size),
+            detail = tr("%s quests will leave the queue. Joined quests stay.", view.unjoined.size),
             confirm = tr("Stop joining"),
             onConfirm = { cancelling = false; listing = false; view.desk.queue.cancelJoining() },
             onDismiss = { cancelling = false },
@@ -142,7 +142,7 @@ fun JoinSteps(view: QuestView, modifier: Modifier = Modifier) {
             Step(
                 number = 2,
                 title = tr("Run"),
-                line = tr("About %s in total", durationLabel(queue.secondsLeft(quests))),
+                line = tr("About %s in total", durationLabel(queue.secondsLeft(quests, view.speed))),
                 color = if (queue.running != null) MaterialTheme.colorScheme.primary else null,
                 moving = queue.running != null
             )
@@ -150,7 +150,7 @@ fun JoinSteps(view: QuestView, modifier: Modifier = Modifier) {
                 number = 3,
                 title = tr("Claim"),
                 line = when (rewards.size) {
-                    0 -> tr("Finished quests wait here for you.")
+                    0 -> tr("Finished quests appear here.")
                     1 -> tr("1 reward is ready")
                     else -> tr("%s rewards are ready", rewards.size)
                 },
@@ -245,7 +245,7 @@ private const val SHOWN_PICTURES = 3
 /** The next quests to join, fanned out. A joined one leaves and the others move up. */
 @Composable
 private fun Pictures(quests: List<Quest>, onOpen: () -> Unit) {
-    val spoken = tr("See the %s quests that wait", quests.size)
+    val spoken = tr("See %s waiting quests", quests.size)
     Row(
         Modifier.padding(top = 10.dp).clip(RoundedCornerShape(18.dp)).clickable(role = Role.Button, onClick = onOpen).semantics(mergeDescendants = true) { contentDescription = spoken },
         verticalAlignment = Alignment.CenterVertically,

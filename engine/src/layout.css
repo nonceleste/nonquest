@@ -83,17 +83,32 @@ article[data-nonquest-quest] {
   outline-offset: 3px;
 }
 article[data-nonquest-quest] button[class*="primary_"] {
-  animation: nonquest-press 1.4s ease-in-out infinite;
+  outline: 3px solid #8d92ff;
+  outline-offset: 2px;
+  animation: nonquest-press 1.2s ease-out 3;
 }
 @keyframes nonquest-press {
-  0%, 100% { box-shadow: 0 0 0 0 rgb(111 118 255 / 90%); }
-  50% { box-shadow: 0 0 0 8px rgb(111 118 255 / 0%); }
+  from { box-shadow: 0 0 0 2px rgb(141 146 255 / 90%); }
+  to { box-shadow: 0 0 0 14px rgb(141 146 255 / 0%); }
 }
 @media (prefers-reduced-motion: reduce) {
   article[data-nonquest-quest] button[class*="primary_"] {
     animation: none;
-    box-shadow: 0 0 0 3px #6f76ff;
   }
+}
+div[class*="modalContent_"]:has(> [class*="leftPanel_"]) {
+  flex-direction: column !important;
+  overflow-y: auto !important;
+}
+div[class*="modalContent_"]:has(> [class*="leftPanel_"]) > * {
+  flex: none !important;
+  width: 100% !important;
+  min-width: 0 !important;
+  max-width: none !important;
+}
+article[class*="questTile_"] *,
+[class*="questRewardTile_"] * {
+  backdrop-filter: none !important;
 }
 html[data-nonquest-qr] [class*="mainLoginContainer_"] {
   display: none !important;

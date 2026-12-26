@@ -38,10 +38,10 @@ private class Term(val icon: ImageVector, val title: String, val detail: String)
 private fun terms() = listOf(
     Term(
         Icons.Outlined.WarningAmber, tr("Account risk"),
-        tr("Discord does not allow quest automation. It warns accounts, also for Watch quests, and may limit their quest access or sign them out. Play and Stream quests carry more risk, because they run under the identity of Discord\u2019s desktop app. You accept this risk.")
+        tr("Discord does not allow quest automation. It may warn you, limit your quests, or sign you out. Play and Stream quests carry more risk. You accept this risk.")
     ),
     Term(Icons.Outlined.PersonOutline, tr("Your own account"), tr("Use nonquest only with accounts that belong to you.")),
-    Term(Icons.Outlined.Lock, tr("Data and privacy"), tr("Your sign-in stays on this phone. nonquest does not store your password or token, and has no server and no analytics.")),
+    Term(Icons.Outlined.Lock, tr("Data and privacy"), tr("Your sign-in stays on this phone. nonquest has no server or analytics and never stores your password or token.")),
     Term(Icons.Outlined.Gavel, tr("License"), tr("nonquest is free under GPL-3.0, comes without warranty, and is not affiliated with Discord Inc."))
 )
 
@@ -51,7 +51,7 @@ fun TileIcon(icon: ImageVector) = Box(Modifier.size(42.dp).background(MaterialTh
     Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(22.dp))
 }
 
-/** What a user agrees to before the first start. It can be read again under Privacy & Account. */
+/** What a user agrees to before the first start. It can be read again under Privacy & account. */
 @Composable
 fun TermsList(modifier: Modifier = Modifier) = Column(modifier) {
     val scheme = MaterialTheme.colorScheme

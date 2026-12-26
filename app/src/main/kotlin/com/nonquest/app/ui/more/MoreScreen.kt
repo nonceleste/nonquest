@@ -74,16 +74,16 @@ fun MoreScreen(notices: Notices, onNavigate: (MorePage) -> Unit) {
         if (!notified || !exempt) {
             Spacer(Modifier.height(10.dp))
             AboutHeader(tr("Not allowed yet"))
-            if (!notified) CategoryRow(Icons.Outlined.NotificationsOff, tr("Notifications"), tr("Tap and allow them, or you will not see when quests finish."), notices::openSettings)
+            if (!notified) CategoryRow(Icons.Outlined.NotificationsOff, tr("Notifications"), tr("Tap to allow, so you know when quests finish."), notices::openSettings)
             if (!exempt) CategoryRow(Icons.Outlined.BatteryAlert, tr("Run with the screen off"), tr("Not allowed yet, so your phone may stop the queue. Tap to allow it.")) { Battery.ask(context) }
             HorizontalDivider(Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant)
         }
         CategoryRow(Icons.Outlined.Palette, tr("Appearance"), tr("Dark mode, system theme, and language")) { onNavigate(MorePage.APPEARANCE) }
-        CategoryRow(Icons.Outlined.SportsEsports, tr("Quests"), tr("Claims, notifications, and the screen off")) { onNavigate(MorePage.QUESTS) }
-        CategoryRow(Icons.Outlined.Security, tr("Privacy & Account"), tr("Account risk, stored data, and sign out")) { onNavigate(MorePage.PRIVACY) }
+        CategoryRow(Icons.Outlined.SportsEsports, tr("Quests"), tr("Global quests, notifications, and the screen off")) { onNavigate(MorePage.QUESTS) }
+        CategoryRow(Icons.Outlined.Security, tr("Privacy & account"), tr("Account risk, stored data, and sign out")) { onNavigate(MorePage.PRIVACY) }
         HorizontalDivider(Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant)
         CategoryRow(Icons.Outlined.DesktopWindows, tr("Play on PC"), tr("How to finish game quests on a computer")) { onNavigate(MorePage.PC) }
-        CategoryRow(Icons.AutoMirrored.Outlined.HelpOutline, tr("Help & Guide"), tr("Sign in, quests, and common problems")) { onNavigate(MorePage.HELP) }
+        CategoryRow(Icons.AutoMirrored.Outlined.HelpOutline, tr("Help & guide"), tr("Sign in, quests, and common problems")) { onNavigate(MorePage.HELP) }
         CategoryRow(Icons.Outlined.Info, tr("About"), tr("Version, license, and credits")) { onNavigate(MorePage.ABOUT) }
         Spacer(Modifier.height(barSpace()))
     }

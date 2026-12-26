@@ -2,6 +2,8 @@ package com.nonquest.app
 
 import com.nonquest.app.accounts.Account
 import com.nonquest.app.accounts.Accounts
+import com.nonquest.app.quests.ClaimPlace
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -52,6 +54,18 @@ class AccountsTest {
         assertSame(left, left.remove("Default"))
         assertSame(two, two.remove("missing"))
         assertEquals("p_2", two.remove("Default").activeId)
+    }
+
+    @Test
+    fun eachProfileKeepsItsOwnClaimPlace() {
+        val mixed = two.update("p_2") { it.copy(claimPlace = ClaimPlace.HERE) }
+        assertNull(mixed.others.single().claimPlace)
+        val moved = mixed.withClaimPlace(ClaimPlace.APP)
+        assertEquals(ClaimPlace.HERE, moved.active.claimPlace)
+        assertEquals(ClaimPlace.APP, moved.others.single().claimPlace)
+        assertNull(moved.add("p_3", "New").active.claimPlace)
+        val saved = Json.encodeToString(Accounts.serializer(), moved)
+        assertEquals(moved, Json.decodeFromString(Accounts.serializer(), saved))
     }
 
     @Test

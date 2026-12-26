@@ -54,11 +54,13 @@ import com.nonquest.app.accounts.Account
 import com.nonquest.app.accounts.AccountStore
 import com.nonquest.app.discord.DiscordSession
 import com.nonquest.app.discord.QUEST_HOME
+import com.nonquest.app.discord.SERVER_PAGE
 import com.nonquest.app.discord.SessionPhase
 import com.nonquest.app.i18n.tr
 import com.nonquest.app.notice.Battery
 import com.nonquest.app.notice.Destination
 import com.nonquest.app.notice.Notices
+import com.nonquest.app.quests.GlobalQuestWatcher
 import com.nonquest.app.quests.Quest
 import com.nonquest.app.quests.QuestFilter
 import com.nonquest.app.queue.QuestDesk
@@ -78,7 +80,10 @@ import com.nonquest.app.ui.more.PcPage
 import com.nonquest.app.ui.more.PrivacyPage
 import com.nonquest.app.ui.more.QuestSettingsPage
 import com.nonquest.app.ui.quests.AccountActions
+import com.nonquest.app.ui.quests.ActivityDialogs
 import com.nonquest.app.ui.quests.ConfirmDialog
+import com.nonquest.app.ui.quests.GlobalQuestsPage
+import com.nonquest.app.ui.quests.GlobalViewer
 import com.nonquest.app.ui.quests.NewProfileDialog
 import com.nonquest.app.ui.quests.ProfilePage
 import com.nonquest.app.ui.quests.ProfilesScreen
@@ -88,7 +93,9 @@ import com.nonquest.app.ui.quests.RenameDialog
 import com.nonquest.app.ui.quests.TokenDialog
 import com.nonquest.app.ui.quests.rememberQuestView
 import com.nonquest.app.ui.queue.QueueScreen
+import com.nonquest.app.ui.status.GamePage
 import com.nonquest.app.ui.status.GamesPage
+import com.nonquest.app.ui.status.MusicPage
 import com.nonquest.app.ui.status.PromoteDialog
 import com.nonquest.app.ui.status.StatusPage
 import com.nonquest.app.ui.updates.UpdatesScreen
@@ -98,6 +105,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 
 private const val DISCORD_PAGE = "discord/page"
 private const val STATUS_PAGE = "status"
+private const val GLOBAL_PAGE = "global"
+private const val MUSIC_PAGE = "status/music"
+private const val GAME_PAGE = "status/game"
 private const val GAMES_PAGE = "status/games"
 
 private enum class Tab(val label: String, val selected: ImageVector, val unselected: ImageVector) {
@@ -125,7 +135,7 @@ private fun exit(from: String?, to: String?, otherwise: ExitTransition): ExitTra
 }
 
 @Composable
-fun AppNavigation(session: DiscordSession, store: AccountStore, prefs: AppPrefs, desk: QuestDesk, status: StatusDesk, updater: Updater, notices: Notices, request: MutableStateFlow<Destination?>, splashGone: Boolean, introDone: Boolean, onWordmarkPlaced: (Rect) -> Unit) {
+fun AppNavigation(session: DiscordSession, store: AccountStore, prefs: AppPrefs, desk: QuestDesk, status: StatusDesk, updater: Updater, notices: Notices, globalQuests: GlobalQuestWatcher, onRefreshGlobal: () -> Unit, request: MutableStateFlow<Destination?>, splashGone: Boolean, introDone: Boolean, onWordmarkPlaced: (Rect) -> Unit) {
     val nav = rememberNavController()
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route
@@ -133,6 +143,10 @@ fun AppNavigation(session: DiscordSession, store: AccountStore, prefs: AppPrefs,
     val welcomed by prefs.welcomed.collectAsStateWithLifecycle()
     val accounts by store.accounts.collectAsStateWithLifecycle()
     val guide = remember { GuideHost(prefs) }
+    val globalOn by prefs.globalQuestsEnabled.collectAsStateWithLifecycle()
+    val chosenCountry by prefs.globalQuestCountry.collectAsStateWithLifecycle()
+    val catalog by globalQuests.state.collectAsStateWithLifecycle()
+    val country = remember(chosenCountry) { prefs.effectiveGlobalQuestCountry() }
     var dialog by remember { mutableStateOf<AccountDialog?>(null) }
     var place by rememberSaveable { mutableStateOf(Place.LIST) }
     var focus by remember { mutableStateOf<QuestFocus?>(null) }
@@ -165,9 +179,21 @@ fun AppNavigation(session: DiscordSession, store: AccountStore, prefs: AppPrefs,
         place = Place.PROFILE
     }
 
+    /** The invite of the server in nonquest, with the profile the user picked. */
+    fun openServer(account: Account) {
+        when {
+            account.id == accounts.activeId -> openPage(SERVER_PAGE)
+            desk.queue.state.value.phase == QueuePhase.RUNNING -> dialog = AccountDialog.Switch(account, SERVER_PAGE)
+            else -> {
+                switchTo(account)
+                openPage(SERVER_PAGE)
+            }
+        }
+    }
+
     fun openPc() = nav.navigate(MorePage.PC.route) { launchSingleTop = true }
 
-    val questView = rememberQuestView(state, desk, prefs, onStarted = { openTab(Tab.QUEUE) }) {
+    val questView = rememberQuestView(state, desk, prefs, store, onStarted = { openTab(Tab.QUEUE) }) {
         session.openQuest(it.id, claim = it.readyToClaim)
         nav.navigate(DISCORD_PAGE) { launchSingleTop = true }
     }
@@ -194,6 +220,11 @@ fun AppNavigation(session: DiscordSession, store: AccountStore, prefs: AppPrefs,
             Destination.QUEUE -> {
                 backToStart()
                 openTab(Tab.QUEUE)
+            }
+            Destination.NEW_QUESTS -> {
+                if (!backToStart()) openTab(Tab.PROFILES)
+                place = Place.LIST
+                if (globalOn) nav.navigate(GLOBAL_PAGE) { launchSingleTop = true }
             }
             Destination.HOME, null -> Unit
         }
@@ -241,7 +272,10 @@ fun AppNavigation(session: DiscordSession, store: AccountStore, prefs: AppPrefs,
                     ) { shown ->
                         when (shown) {
                             Place.LIST -> ProfilesScreen(
-                                state, accounts, questView,
+                                state, accounts, questView, catalog.takeIf { globalOn }, country,
+                                onEdit = { dialog = AccountDialog.Rename(it) },
+                                onDelete = { dialog = AccountDialog.Delete(it) },
+                                onOpenGlobal = { nav.navigate(GLOBAL_PAGE) { launchSingleTop = true } },
                                 onOpen = {
                                     when {
                                         it.id == accounts.activeId -> place = Place.PROFILE
@@ -263,7 +297,8 @@ fun AppNavigation(session: DiscordSession, store: AccountStore, prefs: AppPrefs,
                                     onRefresh = session::refresh,
                                     onRename = { dialog = AccountDialog.Rename(it) },
                                     onSignOut = { dialog = AccountDialog.SignOut },
-                                    onDelete = { dialog = AccountDialog.Delete(it) }
+                                    onDelete = { dialog = AccountDialog.Delete(it) },
+                                    onClaimPlace = store::setClaimPlace
                                 ),
                                 onBack = { place = Place.LIST },
                                 onOpenQuests = ::showQuests,
@@ -281,10 +316,22 @@ fun AppNavigation(session: DiscordSession, store: AccountStore, prefs: AppPrefs,
                 composable(MorePage.PRIVACY.route) { PrivacyPage(accounts.active.signedIn, { dialog = AccountDialog.SignOut }, ::back) }
                 composable(MorePage.HELP.route) { HelpPage(::back) }
                 composable(MorePage.PC.route) { PcPage(::back) }
-                composable(MorePage.ABOUT.route) { AboutPage(::openPc, ::back) }
-                composable(STATUS_PAGE) { StatusPage(status, onPickGame = { nav.navigate(GAMES_PAGE) { launchSingleTop = true } }, ::back) }
+                composable(MorePage.ABOUT.route) { AboutPage(accounts.list.filter { it.signedIn }, ::openServer, ::openPc, ::back) }
+                composable(GLOBAL_PAGE) {
+                    val known = state.quests.takeIf { state.phase == SessionPhase.SIGNED_IN && state.syncedAt != null }
+                    GlobalQuestsPage(
+                        catalog, GlobalViewer(known, chosenCountry, country),
+                        onCountry = prefs::setGlobalQuestCountry,
+                        onRefresh = onRefreshGlobal,
+                        onOpenQuest = { showQuests(it); back() },
+                        onBack = ::back
+                    )
+                }
+                composable(STATUS_PAGE) { StatusPage(status, onMusic = { nav.navigate(MUSIC_PAGE) { launchSingleTop = true } }, onGame = { nav.navigate(GAME_PAGE) { launchSingleTop = true } }, ::back) }
+                composable(MUSIC_PAGE) { MusicPage(status, accounts.active.title, ::back) }
+                composable(GAME_PAGE) { GamePage(status, onPickGame = { nav.navigate(GAMES_PAGE) { launchSingleTop = true } }, ::back) }
                 composable(GAMES_PAGE) { GamesPage(status, ::back) }
-                composable(DISCORD_PAGE) { DiscordPageScreen(session, desk, prefs, ::openRewards, ::back) }
+                composable(DISCORD_PAGE) { DiscordPageScreen(session, desk, prefs, store, ::openRewards, ::back) }
             }
             if (showBar) {
                 FloatingNavBar(
@@ -303,6 +350,7 @@ fun AppNavigation(session: DiscordSession, store: AccountStore, prefs: AppPrefs,
             }
         }
     }
+    ActivityDialogs(desk.activities, onOpenDiscord = { openPage() })
     val dismiss = { dialog = null }
     when (val shown = dialog) {
         null -> Unit
@@ -329,7 +377,7 @@ fun AppNavigation(session: DiscordSession, store: AccountStore, prefs: AppPrefs,
         }
         AccountDialog.Battery -> ConfirmDialog(
             title = tr("Keep running with the screen off?"),
-            detail = tr("Many phones close apps soon after the screen turns off, and the queue would stop. Android asks you next. Your quests are already running."),
+            detail = tr("Your phone may stop the queue when the screen turns off. Android will ask for permission next."),
             confirm = tr("Allow"),
             onConfirm = { dismiss(); prefs.batteryAsked = true; Battery.ask(context) },
             onDismiss = { dismiss(); prefs.batteryAsked = true },
@@ -353,7 +401,7 @@ fun AppNavigation(session: DiscordSession, store: AccountStore, prefs: AppPrefs,
             title = tr("Pause the running quest?"),
             detail = tr("A quest runs on %s. It pauses when you open %s, and you can resume it later.", accounts.active.title, shown.account.title),
             confirm = tr("Switch"),
-            onConfirm = { dismiss(); switchTo(shown.account) },
+            onConfirm = { dismiss(); switchTo(shown.account); shown.page?.let(::openPage) },
             onDismiss = dismiss
         )
         is AccountDialog.Delete -> ConfirmDialog(
@@ -374,6 +422,6 @@ private sealed interface AccountDialog {
     data object Battery : AccountDialog
     data object Token : AccountDialog
     data class Rename(val account: Account) : AccountDialog
-    data class Switch(val account: Account) : AccountDialog
+    data class Switch(val account: Account, val page: String? = null) : AccountDialog
     data class Delete(val account: Account) : AccountDialog
 }

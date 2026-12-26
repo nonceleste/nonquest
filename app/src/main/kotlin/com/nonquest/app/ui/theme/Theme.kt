@@ -1,10 +1,12 @@
 package com.nonquest.app.ui.theme
 
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 
 val BrandBlue = Color(0xFF5B63FF)
 val BrandInk = Color(0xFF12131A)
@@ -57,6 +59,9 @@ private val LightScheme = lightColorScheme(
     outline = Color(0xFF7F8294),
     outlineVariant = Color(0xFFE4E4EB)
 )
+
+/** Red for text and icons. The red of buttons is too dark to read on black. */
+val ColorScheme.alert: Color get() = if (background.luminance() < 0.5f) Color(0xFFF2555A) else error
 
 @Composable
 fun NonquestTheme(dark: Boolean, content: @Composable () -> Unit) {

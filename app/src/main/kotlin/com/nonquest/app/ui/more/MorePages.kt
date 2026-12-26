@@ -4,9 +4,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.BatteryAlert
 import androidx.compose.material.icons.outlined.BatteryChargingFull
@@ -19,36 +18,35 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nonquest.app.AppPrefs
-import com.nonquest.app.R
-import com.nonquest.app.discord.DiscordApp
 import com.nonquest.app.i18n.tr
 import com.nonquest.app.notice.Battery
 import com.nonquest.app.notice.Notices
-import com.nonquest.app.quests.ClaimPlace
+import com.nonquest.app.ui.common.CountryDialog
+import com.nonquest.app.ui.common.CountryFlag
 import com.nonquest.app.ui.common.LanguagePicker
 import com.nonquest.app.ui.common.LookPicker
-import com.nonquest.app.ui.common.PickRow
 import com.nonquest.app.ui.common.SubPageScaffold
 import com.nonquest.app.ui.common.TermsList
 import com.nonquest.app.ui.common.TileIcon
 import com.nonquest.app.ui.common.TileLine
 import com.nonquest.app.ui.common.TileRow
+import com.nonquest.app.ui.common.countryName
 import com.nonquest.app.ui.quests.DoneGreen
 import com.nonquest.app.ui.theme.LocalScreenChange
 
@@ -56,7 +54,7 @@ import com.nonquest.app.ui.theme.LocalScreenChange
 fun AppearancePage(prefs: AppPrefs, onBack: () -> Unit) {
     val changeScreen = LocalScreenChange.current
     SubPageScaffold(tr("Appearance"), onBack) {
-        AboutHeader(tr("Look"))
+        AboutHeader(tr("Theme"))
         Column(Modifier.padding(horizontal = 16.dp)) { LookPicker(prefs) }
         AboutDivider()
         AboutHeader(tr("Language"))
@@ -66,9 +64,7 @@ fun AppearancePage(prefs: AppPrefs, onBack: () -> Unit) {
 
 @Composable
 fun QuestSettingsPage(prefs: AppPrefs, notices: Notices, onBack: () -> Unit) {
-    val place by prefs.claimPlace.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    val installed = remember { DiscordApp.isInstalled(context) }
     var exempt by remember { mutableStateOf(Battery.isExempt(context)) }
     var notified by remember { mutableStateOf(notices.allowed) }
     LifecycleResumeEffect(Unit) {
@@ -77,18 +73,7 @@ fun QuestSettingsPage(prefs: AppPrefs, notices: Notices, onBack: () -> Unit) {
         onPauseOrDispose {}
     }
     SubPageScaffold(tr("Quests"), onBack) {
-        AboutHeader(tr("Where to claim"))
-        Column(Modifier.padding(horizontal = 16.dp).selectableGroup()) {
-            PickRow(tr("Ask me"), tr("nonquest asks at your next claim and remembers the answer."), place == null, art = { TileIcon(Icons.AutoMirrored.Outlined.HelpOutline) }) { prefs.setClaimPlace(null) }
-            TileLine()
-            PickRow(tr("In nonquest"), tr("Discord\u2019s page opens here at the quest, and nonquest leads you to the next reward."), place == ClaimPlace.HERE, art = { TileIcon(Icons.Outlined.Language) }) { prefs.setClaimPlace(ClaimPlace.HERE) }
-            TileLine()
-            PickRow(
-                tr("In the Discord app"),
-                if (installed) tr("The Discord app can only claim for the account that is signed in there.") else tr("The Discord app is not installed, so claims open in nonquest."),
-                place == ClaimPlace.APP, installed, art = { TileIcon(ImageVector.vectorResource(R.drawable.ic_discord)) }
-            ) { prefs.setClaimPlace(ClaimPlace.APP) }
-        }
+        GlobalSettings(prefs)
         AboutDivider()
         AboutHeader(tr("While quests run"))
         Column(Modifier.padding(horizontal = 16.dp)) {
@@ -101,10 +86,37 @@ fun QuestSettingsPage(prefs: AppPrefs, notices: Notices, onBack: () -> Unit) {
             TileLine()
             TileRow(
                 tr("Run with the screen off"),
-                if (exempt) tr("Allowed. Your phone lets the queue go on.") else tr("Not allowed yet, so your phone may stop the queue. Tap to allow it."),
+                if (exempt) tr("Allowed. The queue keeps running.") else tr("Not allowed yet, so your phone may stop the queue. Tap to allow it."),
                 if (exempt) Modifier else Modifier.clickable(role = Role.Button) { Battery.ask(context) },
                 art = { TileIcon(if (exempt) Icons.Outlined.BatteryChargingFull else Icons.Outlined.BatteryAlert) }
             ) { Allowed(exempt) }
+        }
+    }
+}
+
+@Composable
+private fun GlobalSettings(prefs: AppPrefs) {
+    val on by prefs.globalQuestsEnabled.collectAsStateWithLifecycle()
+    val chosen by prefs.globalQuestCountry.collectAsStateWithLifecycle()
+    val country = remember(chosen) { prefs.effectiveGlobalQuestCountry() }
+    var choosing by rememberSaveable { mutableStateOf(false) }
+    if (choosing) CountryDialog(chosen, onPick = { choosing = false; prefs.setGlobalQuestCountry(it) }, onDismiss = { choosing = false })
+    AboutHeader(tr("Global quests"))
+    Column(Modifier.padding(horizontal = 16.dp)) {
+        TileRow(
+            tr("Show global quests"),
+            tr("Shows a public list from discordquest.com in Profiles. No account data is sent. Checks periodically in the background for new quests."),
+            Modifier.toggleable(on, role = Role.Switch, onValueChange = prefs::setGlobalQuestsEnabled),
+            art = { TileIcon(Icons.Outlined.Language) }
+        ) { Switch(on, onCheckedChange = null) }
+        if (on) {
+            TileLine()
+            TileRow(
+                tr("Your country"),
+                if (country.isEmpty()) tr("Choose a country") else if (chosen.isEmpty()) tr("Follow the phone (%s)", countryName(country)) else countryName(country),
+                Modifier.clickable(role = Role.Button) { choosing = true },
+                art = { CountryFlag(country, 42.dp) }
+            ) { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(26.dp)) }
         }
     }
 }
@@ -120,7 +132,7 @@ private fun Allowed(yes: Boolean) = Icon(
 
 @Composable
 fun PrivacyPage(hasSession: Boolean, onSignOut: () -> Unit, onBack: () -> Unit) {
-    SubPageScaffold(tr("Privacy & Account"), onBack) {
+    SubPageScaffold(tr("Privacy & account"), onBack) {
         TermsList(Modifier.padding(horizontal = 16.dp))
         if (hasSession) {
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)

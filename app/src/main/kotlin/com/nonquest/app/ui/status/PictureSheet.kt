@@ -173,7 +173,7 @@ private fun EditStep(start: Bitmap, onUse: (ByteArray) -> Unit) {
                 onValueChange = { crop = crop.moved(0f, 0f, least * (MAX_ZOOM / least).pow(it) / crop.zoom, photo.width, photo.height) },
                 modifier = Modifier.weight(1f).semantics { contentDescription = zoomLabel }
             )
-            IconAction(Icons.AutoMirrored.Rounded.RotateRight, tr("Turn")) {
+            IconAction(Icons.AutoMirrored.Rounded.RotateRight, tr("Rotate")) {
                 photo = photo.turned(90f)
                 crop = Crop()
             }
@@ -189,7 +189,7 @@ private fun EditStep(start: Bitmap, onUse: (ByteArray) -> Unit) {
                 )
             }
         }
-        Text(tr("Discord shows only pictures from the internet, so this photo goes to catbox.moe. Anyone with its link can open it, and nonquest cannot delete it later."), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+        Text(tr("Your photo is uploaded to catbox.moe so Discord can show it. Anyone with the link can see it, and nonquest cannot delete it."), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
         WideButton(tr("Upload and use"), enabled = !working) {
             working = true
             scope.launch { onUse(withContext(Dispatchers.Default) { photo.cut(crop, shape).png() }) }

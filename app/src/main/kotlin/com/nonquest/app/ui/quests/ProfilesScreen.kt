@@ -1,29 +1,36 @@
 package com.nonquest.app.ui.quests
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -31,25 +38,38 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nonquest.app.accounts.Account
 import com.nonquest.app.accounts.Accounts
 import com.nonquest.app.discord.SessionPhase
 import com.nonquest.app.discord.SessionState
 import com.nonquest.app.i18n.tr
+import com.nonquest.app.quests.GlobalCatalogState
 import com.nonquest.app.quests.Quest
+import com.nonquest.app.quests.RegionAvailability
+import com.nonquest.app.quests.availabilityFor
 import com.nonquest.app.quests.formatCount
 import com.nonquest.app.quests.orbsFor
 import com.nonquest.app.ui.common.GuideTarget
 import com.nonquest.app.ui.common.GuideTour
+import com.nonquest.app.ui.common.LocalGuide
 import com.nonquest.app.ui.common.OrbIcon
 import com.nonquest.app.ui.common.SpotlightShape
+import com.nonquest.app.ui.common.SwipeAction
+import com.nonquest.app.ui.common.SwipeActionRow
 import com.nonquest.app.ui.common.TabScaffold
+import com.nonquest.app.ui.common.TileIcon
+import com.nonquest.app.ui.common.TileRow
 import com.nonquest.app.ui.common.barSpace
+import com.nonquest.app.ui.common.countryName
 import com.nonquest.app.ui.common.guideTarget
 import com.nonquest.app.ui.common.pressClickable
 import com.nonquest.app.ui.intro.NonquestWordmark
@@ -62,11 +82,13 @@ fun Account.who(active: Boolean, state: SessionState): String = when {
     else -> known()
 }
 
-private fun Account.known(): String = if (signedIn) handle.ifBlank { userName.ifBlank { tr("Signed in") } } else tr("Not signed in")
+internal fun Account.known(): String = if (signedIn) handle.ifBlank { userName.ifBlank { tr("Signed in") } } else tr("Not signed in")
 
 /** The accounts as a plain list. A tap opens the page of that account. */
 @Composable
-fun ProfilesScreen(state: SessionState, accounts: Accounts, view: QuestView, onOpen: (Account) -> Unit, onAdd: () -> Unit, showWordmark: Boolean, onWordmarkPlaced: (Rect) -> Unit) {
+fun ProfilesScreen(state: SessionState, accounts: Accounts, view: QuestView, global: GlobalCatalogState?, country: String, onOpen: (Account) -> Unit, onEdit: (Account) -> Unit, onDelete: (Account) -> Unit, onOpenGlobal: () -> Unit, onAdd: () -> Unit, showWordmark: Boolean, onWordmarkPlaced: (Rect) -> Unit) {
+    val guide = LocalGuide.current
+    val welcomed by guide.welcomed.collectAsStateWithLifecycle()
     TabScaffold(
         title = tr("Profiles"),
         header = {
@@ -92,8 +114,28 @@ fun ProfilesScreen(state: SessionState, accounts: Accounts, view: QuestView, onO
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 6.dp, bottom = barSpace() + if (view.current == null) 0.dp else 84.dp)) {
                 items(accounts.list, key = { it.id }) { account ->
                     val active = account.id == accounts.activeId
-                    ProfileRow(account, active, state, Modifier.animateItem().then(if (active) Modifier.guideTarget(GuideTarget.ACCOUNT) else Modifier)) { onOpen(account) }
+                    val removable = accounts.others.isNotEmpty()
+                    SwipeActionRow(
+                        if (removable) 154.dp else 86.dp,
+                        Modifier.animateItem().then(if (active) Modifier.guideTarget(GuideTarget.ACCOUNT) else Modifier),
+                        peek = account.id == accounts.list.first().id && welcomed && guide.active == null,
+                        actions = { open, close ->
+                            SwipeAction(Icons.Rounded.Edit, tr("Edit"), open) { close(); onEdit(account) }
+                            if (removable) {
+                                Spacer(Modifier.width(8.dp))
+                                SwipeAction(Icons.Rounded.DeleteOutline, tr("Delete"), open, danger = true) { close(); onDelete(account) }
+                            }
+                            Spacer(Modifier.width(16.dp))
+                        }
+                    ) {
+                        val spoken = listOfNotNull(
+                            CustomAccessibilityAction(tr("Edit")) { onEdit(account); true },
+                            if (removable) CustomAccessibilityAction(tr("Delete")) { onDelete(account); true } else null
+                        )
+                        ProfileRow(account, active, state, Modifier.semantics { customActions = spoken }) { onOpen(account) }
+                    }
                 }
+                global?.let { item(key = "global") { GlobalRow(it, country, Modifier.animateItem(), onOpenGlobal) } }
                 accounts.totalOrbs?.let { total ->
                     item(key = "wallet") { OrbWallet(tr("Orbs of all profiles"), total, null, Modifier.animateItem().padding(start = 16.dp, end = 16.dp, top = 14.dp)) }
                 }
@@ -101,6 +143,22 @@ fun ProfilesScreen(state: SessionState, accounts: Accounts, view: QuestView, onO
             RunningBar(view, Modifier.align(Alignment.BottomCenter).padding(start = 16.dp, end = 16.dp, bottom = barSpace()))
         }
     }
+}
+
+@Composable
+private fun GlobalRow(state: GlobalCatalogState, country: String, modifier: Modifier, onClick: () -> Unit) = Box(modifier.padding(horizontal = 16.dp)) {
+    val available = state.quests.count { it.region.availabilityFor(country) == RegionAvailability.AVAILABLE }
+    TileRow(
+        tr("Global quests"),
+        when {
+            state.quests.isEmpty() && state.warning != null -> state.warning
+            state.quests.isEmpty() && state.refreshing -> tr("Loading the global quests")
+            country.isEmpty() -> tr("A public list, apart from your profiles")
+            else -> tr("%s available in %s", available, countryName(country))
+        },
+        Modifier.clickable(role = Role.Button, onClick = onClick),
+        art = { Box(Modifier.width(60.dp), contentAlignment = Alignment.Center) { TileIcon(Icons.Outlined.Language) } }
+    ) { Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) }
 }
 
 /** The Orbs that quests which are not claimed yet can still give. */
